@@ -110,8 +110,9 @@ material request's chain therefore carries a `question_verdict` with its basis:
 
 The outcome and its tradeoffs are the user's and are never what a verdict overturns; a restated
 question keeps them and changes what is to be decided. These are not grounds for `misframed`: a
-mechanism that could be dropped or replaced (that is minimalism's subject, below), a factor the
-request did not mention, a failure that needs an extreme condition the evidence does not point
+mechanism that could be dropped or replaced (that is minimalism's subject, below), a mechanism
+that is needed but not enough on its own (the request holds and the missing part is added), a
+factor the request did not mention, a failure that needs an extreme condition the evidence does not point
 toward, a larger product the user did not ask for, or the absence of a better design. Absolute
 wording ("prevent", "guarantee") is read at the strength the user would accept.
 

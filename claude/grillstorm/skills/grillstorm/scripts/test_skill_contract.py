@@ -167,6 +167,15 @@ def test_intent_archaeology_and_purpose_complete_minimalism_propagate():
     assert "never applied silently and never dropped silently" in normalized_contract
     skill = " ".join((ROOT / "SKILL.md").read_text(encoding="utf-8").split())
     assert "purpose chain with its question verdict" in skill
+    # The check reaches past design: exhausted diagnosis, plan repair, and the diagnostic route.
+    diagnosis = " ".join(
+        (ROOT / "references/implementation-and-diagnosis.md").read_text(encoding="utf-8").split()
+    )
+    routing = " ".join((ROOT / "references/routing.md").read_text(encoding="utf-8").split())
+    assert "re-read the task's question verdict" in diagnosis
+    assert "never changes the acceptance command" in diagnosis
+    assert "is the same plan again, not a repair" in diagnosis
+    assert "A fix the reporter names is a requested mechanism" in routing
 
 
 def test_unattended_is_highest_workflow_invariant_and_summary_gates_are_forbidden():

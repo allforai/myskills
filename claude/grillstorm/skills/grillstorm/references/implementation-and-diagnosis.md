@@ -12,6 +12,10 @@ side effects, switch algorithms/providers, or make partial work look successful.
 If the primary implementation cannot satisfy the contract, keep the failing test, return
 `needs_replan`, and repair the plan.
 
+A repaired plan names the purpose chain it still serves (`orientation-and-intent.md`) and the
+premise of the failed plan it no longer relies on. A different mechanism resting on the premise
+the failure refuted is the same plan again, not a repair.
+
 ## Non-vacuous proof
 
 An acceptance command is valid only if it exercises the real production path, selected tests
@@ -33,3 +37,10 @@ interrupt the user. Track hypotheses by family (same suspected root cause, howev
 When the next idea belongs to a family already refuted, that family is exhausted: move to the
 next recommended safe path or an explicit reality gate. A genuinely new family is always worth
 one attempt — hard bugs are often solved by the fourth or fifth root cause, not the third.
+
+When every family the evidence supports is refuted, what the families share is the remaining
+suspect: the task's own premise. Before the reality gate, re-read the task's question verdict
+against what the diagnosis observed. A verdict the evidence moves to `misframed` is handled by the
+post-freeze rule in `orientation-and-intent.md` and recorded with the observation that moved it.
+An unsolved hard bug is not that evidence, and a moved verdict never changes the acceptance
+command or what it asserts.

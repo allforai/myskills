@@ -26,6 +26,12 @@ setup if missing
 Use the existing issue as the spec source when it is sufficient. Run `to-spec` only when
 grilling reveals missing product behavior that needs a durable spec. Do not create a catalog.
 
+A fix the reporter names is a requested mechanism, not the expected behavior. The expected
+behavior is what gets specified and tested; the named fix carries a question verdict
+(`orientation-and-intent.md`) that the diagnosis evidence settles before it is built. While
+interaction is open a `misframed` one goes to the user; once it has ended the post-freeze rule
+applies and the report says which named fix was not built and why.
+
 ### `direct`
 
 Use when all are true:
