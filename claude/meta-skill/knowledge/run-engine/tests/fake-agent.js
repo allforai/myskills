@@ -19,7 +19,7 @@ function makeFakeAgent(responses) {
         on_repeated_failure: 'halt', on_needs_iteration: 'halt_with_report', on_safety_warning: 'continue'
       } }
     }
-    for (const prefix of ['verify:', 'inherit:']) {   // both are the independent gate, asked at different moments
+    for (const prefix of ['verify:', 'inherit:', 'regate:']) {   // all are the independent gate, asked at different moments
       if (spec === undefined && label.startsWith(prefix)) {
         spec = { node_id: label.slice(prefix.length), status: 'passed', blocking_findings: [] }
       }

@@ -532,6 +532,92 @@ test('runEngine: a repair that never delivers spends the declared budget, then s
   assert.equal(ledgerLabels(agent).filter(l => l === 'repair-authorize:repair').length, LOOP.max_attempts)
 })
 
+// 2026-11-24: a repair edits shared source and stales completed nodes — some of them below
+// its own direct dependencies, which the gate's withheld_by cannot name. After a delivery
+// the engine re-checks completions the way the startup check does and reruns the stale ones
+// in the same run, before the QA rerun, at no charge.
+const staleNodes = () => [
+  { node_id: 'build', capability: 'x', hard_blocked_by: [], exit_artifacts: [] },
+  { node_id: 'lint', capability: 'x', hard_blocked_by: ['build'], exit_artifacts: [] },
+  { node_id: 'verify', capability: 'x', hard_blocked_by: ['build'], exit_artifacts: [] },
+  { node_id: 'repair', capability: 'x', hard_blocked_by: ['verify', 'lint'], exit_artifacts: ['art/repair.json'] },
+  { node_id: 'accept', capability: 'x', hard_blocked_by: ['repair'], exit_artifacts: [] }
+]
+const repairArtifact = digest => [{ path: 'art/repair.json', exists: true, digest }]
+// The repair's first dispatch delivers (gate withheld by its QA node and a completed
+// sibling); once the QA rerun passed it is dispatched again and its gate passes.
+const deliveringRepair = (ledger, responses) => agentWith(ledger, {
+  'load-dag': { nodes: staleNodes(), completed: [], repair_loops: [LOOP] },
+  build: passed('build'), lint: passed('lint'),
+  verify: [qaFailed('verify'), passed('verify')],
+  repair: passed('repair'), accept: passed('accept'),
+  'measure:repair': { measurement: { artifacts: repairArtifact('d0'), withheld_by: ['verify'] } },
+  'verify:repair': [
+    { node_id: 'repair', status: 'repair', blocking_findings: [],
+      measurement: { artifacts: repairArtifact('d1'), withheld_by: ['verify', 'lint'] } },
+    { node_id: 'repair', status: 'passed', blocking_findings: [] }
+  ],
+  'commit-failures': {},
+  ...responses
+})
+const stale = id => ({ node_id: id, status: 'repair', blocking_findings: [{ type: 'stale_evidence' }] })
+const runsOf = (agent, ids) => agent.calls.map(c => c.label).filter(l => ids.includes(l))
+
+test('runEngine: a delivery that stales a node below the repair\'s direct dependencies reruns it before the QA rerun', async () => {
+  const ledger = ledgerFor()
+  const agent = deliveringRepair(ledger, { 'regate:build': stale('build') })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'complete', JSON.stringify(res))
+  assert.equal(agent.counters.build, 2, 'the stale node reran in the same run')
+  assert.equal(agent.counters.lint, 2, 'and so did the completion built on it')
+  assert.equal(agent.counters.verify, 2)
+  const order = runsOf(agent, ['build', 'verify'])
+  assert.deepEqual(order, ['build', 'verify', 'build', 'verify'], 'the QA rerun waited for the stale node')
+  assert.equal(ledgerLabels(agent).filter(l => l === 'repair-authorize:repair').length, 1,
+    'the delivery cost one attempt and the reruns cost none')
+  assert.equal(ledger.spentOf('repair', 'verify'), 1)
+})
+
+test('runEngine: a completion whose re-check passes after a delivery is not rerun', async () => {
+  const agent = deliveringRepair(ledgerFor(), {})
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'complete', JSON.stringify(res))
+  assert.equal(agent.counters['regate:build'], 1, 'it was asked')
+  assert.equal(agent.counters.build, 1)
+  assert.equal(agent.counters.lint, 1)
+})
+
+test('runEngine: a missing re-check answer reruns the node', async () => {
+  const agent = deliveringRepair(ledgerFor(), { 'regate:build': () => null })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'complete', JSON.stringify(res))
+  assert.equal(agent.counters.build, 2, 'an unanswered gate is never a pass')
+})
+
+test('runEngine: a node broken by the repair fails on its own, with no extra charge', async () => {
+  const ledger = ledgerFor()
+  const agent = deliveringRepair(ledger, {
+    'regate:build': stale('build'),
+    build: [passed('build'), { node_id: 'build', outcome: 'hard_fail', artifacts_written: [],
+      blocking_findings: [{ type: 'invalid_artifact_gate', detail: 'the build no longer compiles' }] }]
+  })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'needs_diagnosis')
+  assert.ok(res.hardFailures.some(f => f.node_id === 'build'), JSON.stringify(res.hardFailures))
+  assert.equal(ledger.spentOf('repair', 'verify'), 1)
+})
+
+test('runEngine: a wave without a delivery asks no re-check', async () => {
+  const agent = agentWith(ledgerFor(), {
+    'load-dag': { nodes: nodes(), completed: [], repair_loops: [LOOP] },
+    implement: passed('implement'), verify: [qaFailed('verify'), passed('verify')],
+    repair: passed('repair'), accept: passed('accept')
+  })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'complete')
+  assert.ok(!agent.calls.some(c => c.label.startsWith('regate:')))
+})
+
 test('runEngine: a structural failure on the repair node stops the run without a retry', async () => {
   // A recorded safety halt or a broken gate is not an attempt that fell short: dispatching
   // it again cannot make it truer, so the loop's budget does not apply to it.

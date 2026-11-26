@@ -956,6 +956,57 @@ function routeModels(agent, models, nodes) {
   }
 }
 
+// Re-measure completions other work is about to be built on. A completion is a claim, not
+// a measurement: the gate re-measures each completed node that a not-yet-done node depends
+// on, and one that no longer passes is not done, so it runs again instead of handing its
+// consumer a missing, stale or unusable artifact. What was built on a refused completion is
+// suspect too, and each removal makes a node "remaining", so the next pass also asks about
+// what that node depends on — the check reaches as far upstream as the staleness does.
+// Asked at startup (`inherit`, completions read out of transition_log) and after a repair
+// delivery (`regate`, completions the repair's edits may have staled).
+// Returns the ids it removed from `done`.
+async function remeasureCompletions({ nodes, done, agent, log = () => {}, label }) {
+  const nodeById = new Map(nodes.map(n => [n.node_id, n]))
+  const measured = new Set()
+  // Completions this check found wrong: the gate refused them, or they were built on one it
+  // refused. A node that is simply not done is not in it — a node sent back for a reported
+  // defect (`--route-defects`) arrives reset together with exactly the nodes its change
+  // reaches, and a completed node that only waits for it keeps evidence that is still valid.
+  const refused = new Set()
+  const why = label === 'inherit'
+    ? id => `inherited completion of ${id} did not pass the gate; it will run again`
+    : id => `${id} did not pass its gate after a repair delivery; it will run again`
+  for (let changed = true; changed;) {
+    changed = false
+    // every completion a not-yet-done node depends on, asked about once
+    const pending = [...new Set(nodes
+      .filter(n => !done.has(n.node_id))
+      .flatMap(n => n.hard_blocked_by || []))]
+      .filter(id => done.has(id) && nodeById.has(id) && !measured.has(id))
+    for (const id of pending) {
+      measured.add(id)
+      const gate = await agent(gateNodePrompt(nodeById.get(id)), {
+        schema: NODE_GATE_SCHEMA, label: `${label}:${id}`
+      })
+      if (!gate || gate.node_id !== id || gate.status !== 'passed') {
+        done.delete(id)
+        refused.add(id)
+        changed = true
+        log(why(id))
+      }
+    }
+    for (const n of nodes) {
+      if (done.has(n.node_id) && (n.hard_blocked_by || []).some(dep => refused.has(dep))) {
+        done.delete(n.node_id)
+        refused.add(n.node_id)
+        changed = true
+        log(`${n.node_id} was built on a completion that must rerun; it will run again`)
+      }
+    }
+  }
+  return refused
+}
+
 async function runEngine({ agent: sessionAgent, pipeline, log = () => {}, phase = () => {}, models }) {
   let dagNodes = () => []
   const agent = routeModels(sessionAgent, models, () => dagNodes())
@@ -986,44 +1037,7 @@ async function runEngine({ agent: sessionAgent, pipeline, log = () => {}, phase 
   // every pass: a completed node that nothing remaining depends on — typically the last verify
   // node — is not re-measured here, so the two hosts can still disagree about it (ADR-0004).
   // Closing that residual gap is a separate decision: it costs one gate run per completed node.
-  const nodeById = new Map((dag.nodes || []).map(n => [n.node_id, n]))
-  const measured = new Set()
-  // Completions this start found wrong: the gate refused them, or they were built on one it
-  // refused. A node that is simply not done is not in it — a node sent back for a reported
-  // defect (`--route-defects`) arrives reset together with exactly the nodes its change
-  // reaches, and a completed node that only waits for it keeps evidence that is still valid.
-  const refused = new Set()
-  for (let changed = true; changed;) {
-    changed = false
-    // every completion a not-yet-done node depends on, asked about once
-    const inherited = [...new Set((dag.nodes || [])
-      .filter(n => !done.has(n.node_id))
-      .flatMap(n => n.hard_blocked_by || []))]
-      .filter(id => done.has(id) && nodeById.has(id) && !measured.has(id))
-    for (const id of inherited) {
-      measured.add(id)
-      const gate = await agent(gateNodePrompt(nodeById.get(id)), {
-        schema: NODE_GATE_SCHEMA, label: `inherit:${id}`
-      })
-      if (!gate || gate.node_id !== id || gate.status !== 'passed') {
-        done.delete(id)
-        refused.add(id)
-        changed = true
-        log(`inherited completion of ${id} did not pass the gate; it will run again`)
-      }
-    }
-    // What was built on a completion the gate refused is suspect too: a completed node with
-    // such a dependency is not done either. Each removal makes a node "remaining", so the
-    // next pass also asks about what that node depends on.
-    for (const n of dag.nodes || []) {
-      if (done.has(n.node_id) && (n.hard_blocked_by || []).some(dep => refused.has(dep))) {
-        done.delete(n.node_id)
-        refused.add(n.node_id)
-        changed = true
-        log(`${n.node_id} was built on a completion that must rerun; it will run again`)
-      }
-    }
-  }
+  await remeasureCompletions({ nodes: dag.nodes || [], done, agent, log, label: 'inherit' })
   const repair = { loops: dag.repair_loops || [], open: new Map() }
   const blockedFailures = new Map()
   // `${repair_node_id}::${qa_node_id}` -> repair dispatches already granted to that QA node.
@@ -1304,6 +1318,14 @@ async function runEngine({ agent: sessionAgent, pipeline, log = () => {}, phase 
         if (unrecorded) return transitionBlocker(result.node_id, unrecorded)
       }
     }
+    // A repair edits shared source, so its delivery can stale completed work — including
+    // nodes below its own dependencies, which its gate's withheld_by cannot name. The startup
+    // check covers that only across sessions; without this one the stale nodes failed the QA
+    // rerun and the run had to be restarted (2026-11-24). It asks about completions that
+    // remaining work depends on, not every completed node (that wider check stays open).
+    if (outcomes.some(r => r && r.delivered)) {
+      await remeasureCompletions({ nodes: dag.nodes || [], done, agent, log, label: 'regate' })
+    }
     // A repair node that delivered or completed this wave closes its loop; the QA node
     // reruns next, and that rerun — not the delivery — is what releases closure.
     const delivered = new Set(outcomes.filter(r => r && r.delivered).map(r => r.node_id))
@@ -1449,7 +1471,7 @@ module.exports = {
   routeModels, tierOf, LIGHT_LABEL,
   computeReady, routeOutcome, mergeExpanded, pickExit, convergenceCheck,
   qaReportUsable, productDecisionGap, repairLoopFor, repairBudget, undeclaredCoverageLoopMessage,
-  serializeCommit, runNode, runNodeWithReview, commitNode, runEngine,
+  serializeCommit, runNode, runNodeWithReview, commitNode, runEngine, remeasureCompletions,
   INLINE_REVIEW_SCHEMA, inlineReviewPrompt, inlineReviseNote, inlineReviewPath,
   loadDagPrompt, expandPrompt, readinessPrompt, gateNodePrompt, repairPrompt,
   runNodePrompt, deliveryNote, wavePrompt, OWN_OUTPUTS_RULE, commitPrompt, commitFailuresPrompt, repairRoutePrompt,

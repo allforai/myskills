@@ -360,7 +360,7 @@ test('runEngine: each step runs on its tier, and nothing that judges is ever bel
 test('every label the engine dispatches has a deliberate tier', () => {
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'engine-core.js'), 'utf8')
   const heads = new Set([...src.matchAll(/label: [`']([a-z-]+)[:'`]/g)].map(m => m[1]))
-  const strong = ['verify', 'repair', 'inline-review', 'load-dag', 'inherit', 'expand', 'validate-readiness']
+  const strong = ['verify', 'repair', 'inline-review', 'load-dag', 'inherit', 'regate', 'expand', 'validate-readiness']
   for (const head of heads) {
     const tier = core.tierOf(head, []) === 'light' || core.tierOf(`${head}:x`, []) === 'light' ? 'light' : 'strong'
     assert.equal(tier === 'strong', strong.includes(head), `${head}: classify it as light or keep it strong on purpose`)
