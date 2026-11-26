@@ -270,6 +270,15 @@ and applies it:
   only what happens if one ever gets past them.
 - No other successor may proceed on a failed dependency. A failed node is never
   `completed`, and its report is never edited to make it look passed.
+- The routed repair node does not wait for the QA nodes of its own loop: one that has not
+  run because it waits on the failed QA node runs after that node's rerun passes. Every
+  other dependency of the repair node must still be complete. A repair node that cannot be
+  dispatched at all ends the run `needs_diagnosis` with `unreachable_repair_node`, naming
+  how many attempts were spent — a planning defect to fix at `/bootstrap`, not a spent
+  budget.
+- After a repair delivers, the engine re-checks the completed nodes that remaining work
+  depends on, the way it does at startup, and reruns the ones the repair made stale before
+  the QA node reruns. Those reruns spend no repair attempt.
 - A repair opened for one node never absorbs another node's verdict in the same wave. An
   `accepted_with_gaps` result or a stopped one-shot iteration repair still ends the run
   under the recorded Run Policy, and neither node is re-run into a passing verdict.

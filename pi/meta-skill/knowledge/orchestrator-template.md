@@ -411,6 +411,10 @@ It does not check that the declared repair can actually fix the finding. This lo
 - Only the declared repair node may proceed on that failed QA node. No other successor
   advances on a failed dependency, a failed node is never recorded `completed`, and its
   report is never edited to look passed.
+  That includes a repair node also waiting on another QA node of its own loop that has not
+  run because it waits on the failed one: the routed repair node runs, and that QA node
+  runs after the failed one's rerun passes. Any other dependency of the repair node must
+  still be complete.
 - When the repair node **delivers**, the QA node **re-runs**. Delivery, not completion, is
   the signal, and the difference is structural rather than a shortcut: a declared repair
   node is `hard_blocked_by` the QA node it repairs, so while that QA node is failing the

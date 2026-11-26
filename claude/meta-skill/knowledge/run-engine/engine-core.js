@@ -236,12 +236,25 @@ function computeReady(nodes, done, repair) {
     if (!qaOpen) continue
     for (const closure of (loop.closure_node_ids || loop.closure_nodes || [])) closureBlocked.add(closure)
   }
+  // A repair node usually waits on every QA node of its loop, and some of those wait on the
+  // one that failed, so they cannot run until it is repaired. Holding the repair node for
+  // them left the loop open with nothing able to close it (2026-11-23). While one of its
+  // loops is open, the routed repair node therefore does not wait for the QA nodes of its own
+  // loops. Codex `_pending_state` makes a routed repair node ready outright; this engine
+  // dispatches waves in parallel, so every dependency outside those loops must still be
+  // complete — otherwise the repair could run beside a node it depends on.
+  const routedRepairNodes = new Set([...open.values()].map(loop => loop.repair_node_id))
+  const ownLoopQa = nodeId => new Set(loops
+    .filter(loop => loop && loop.repair_node_id === nodeId)
+    .flatMap(loop => loop.qa_node_ids || loop.qa_nodes || []))
   return nodes.filter(n => {
     if (done.has(n.node_id)) return false
     if (open.has(n.node_id)) return false          // the QA node waits for its declared repair
     if (closureBlocked.has(n.node_id)) return false
+    const waived = routedRepairNodes.has(n.node_id) ? ownLoopQa(n.node_id) : new Set()
     return (n.hard_blocked_by || []).every(dep => {
       if (done.has(dep)) return true
+      if (waived.has(dep)) return true
       const loop = open.get(dep)                   // only the declared repair node may
       return Boolean(loop) && loop.repair_node_id === n.node_id  // proceed on a failed QA dep
     })
@@ -1441,14 +1454,23 @@ async function runEngine({ agent: sessionAgent, pipeline, log = () => {}, phase 
     return { status: 'needs_diagnosis', hardFailures: blocked }
   }
   if (remaining.length > 0 && repair.open.size > 0) {
-    // The repair budget is spent and the QA node still has not passed.
-    const hardFailures = [...repair.open].map(([qaNodeId, loop]) => ({
-      node_id: qaNodeId, outcome: 'hard_fail',
-      blocking_findings: [{ type: 'exhausted_repair_loop',
-        detail: `declared repair loop ${loop.repair_node_id} stopped: ${repairBudget(loop)} attempts in a row left its ` +
-          'QA node with no fewer blocking findings, or the invocation\'s ceiling on attempts was reached. ' +
-          'The next invocation of the run starts the count again' }]
-    }))
+    // Either the repair budget is spent and the QA node still has not passed, or the repair
+    // node could never be dispatched. The second is a planning defect, not a spent budget,
+    // and saying "exhausted" with nothing spent sent people looking in the wrong place.
+    const hardFailures = [...repair.open].map(([qaNodeId, loop]) => {
+      const budget = repairBudget(loop)
+      const spent = repairAttempts.get(`${loop.repair_node_id}::${qaNodeId}`) || 0
+      const finding = budget !== null && spent < budget
+        ? { type: 'unreachable_repair_node',
+            detail: `declared repair node ${loop.repair_node_id} could not be dispatched (${spent} of ${budget} ` +
+              'attempts spent): a dependency outside its loop is not complete' }
+        : { type: 'exhausted_repair_loop',
+            detail: `${spent} of ${budget} attempts spent. declared repair loop ${loop.repair_node_id} stopped: ` +
+              `${budget} attempts in a row left its ` +
+              'QA node with no fewer blocking findings, or the invocation\'s ceiling on attempts was reached. ' +
+              'The next invocation of the run starts the count again' }
+      return { node_id: qaNodeId, outcome: 'hard_fail', blocking_findings: [finding] }
+    })
     await agent(commitFailuresPrompt(hardFailures), { label: 'commit-failures' })
     return { status: 'needs_diagnosis', hardFailures }
   }

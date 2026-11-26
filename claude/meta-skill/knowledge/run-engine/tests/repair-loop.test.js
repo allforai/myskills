@@ -618,6 +618,65 @@ test('runEngine: a wave without a delivery asks no re-check', async () => {
   assert.ok(!agent.calls.some(c => c.label.startsWith('regate:')))
 })
 
+// 2026-11-23: the repair node waits on every QA node of its loop, and some of those wait on
+// the one that failed, so they never run and the repair node never became ready. The run
+// ended "exhausted" with nothing spent.
+const PAIR_LOOP = { scope: 's', qa_node_ids: ['qa-a', 'qa-b'], repair_node_id: 'fix',
+  closure_node_ids: [], max_attempts: 2 }
+const chained = () => [
+  { node_id: 'impl', capability: 'x', hard_blocked_by: [], exit_artifacts: [] },
+  { node_id: 'qa-a', capability: 'x', hard_blocked_by: ['impl'], exit_artifacts: [] },
+  { node_id: 'qa-b', capability: 'x', hard_blocked_by: ['qa-a'], exit_artifacts: [] },
+  { node_id: 'fix', capability: 'x', hard_blocked_by: ['qa-a', 'qa-b'], exit_artifacts: [] }
+]
+const pairCtx = { loops: [PAIR_LOOP], open: new Map([['qa-a', PAIR_LOOP]]) }
+
+test('computeReady: an open loop\'s repair node is ready while its sibling QA node waits on the failed one', () => {
+  const ready = core.computeReady(chained(), new Set(['impl']), pairCtx).map(n => n.node_id)
+  assert.deepEqual(ready, ['fix'])
+})
+
+test('computeReady: a routed repair node still waits on a dependency outside its loop', () => {
+  const withPrep = [...chained().slice(0, 3),
+    { node_id: 'prep', capability: 'x', hard_blocked_by: ['impl'], exit_artifacts: [] },
+    { node_id: 'fix', capability: 'x', hard_blocked_by: ['qa-a', 'qa-b', 'prep'], exit_artifacts: [] }]
+  const ready = core.computeReady(withPrep, new Set(['impl']), pairCtx).map(n => n.node_id)
+  assert.deepEqual(ready, ['prep'])
+})
+
+test('runEngine: a repair blocked behind never-run sibling QA nodes is dispatched, not reported exhausted', async () => {
+  const ledger = makeLedgerDouble({})
+  const agent = agentWith(ledger, {
+    'load-dag': { nodes: chained(), completed: [], repair_loops: [PAIR_LOOP] },
+    impl: passed('impl'), 'qa-a': [qaFailed('qa-a'), passed('qa-a')],
+    'qa-b': passed('qa-b'), fix: passed('fix')
+  })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'complete', JSON.stringify(res))
+  assert.deepEqual(runsOf(agent, ['qa-a', 'qa-b', 'fix']).slice(0, 4), ['qa-a', 'fix', 'qa-a', 'qa-b'])
+  assert.equal(ledger.spentOf('fix', 'qa-a'), 1)
+  assert.equal(ledger.spentOf('fix', 'qa-b'), 0, 'a QA node that never failed is charged nothing')
+})
+
+test('runEngine: a repair node that can never run is reported unreachable, not exhausted', async () => {
+  const blocked = [
+    { node_id: 'impl', capability: 'x', hard_blocked_by: [], exit_artifacts: [] },
+    { node_id: 'verify', capability: 'x', hard_blocked_by: ['impl'], exit_artifacts: [] },
+    { node_id: 'prep', capability: 'x', hard_blocked_by: ['verify'], exit_artifacts: [] },
+    { node_id: 'repair', capability: 'x', hard_blocked_by: ['verify', 'prep'], exit_artifacts: [] }
+  ]
+  const agent = agentWith(ledgerFor(), {
+    'load-dag': { nodes: blocked, completed: [], repair_loops: [{ ...LOOP, closure_node_ids: [] }] },
+    impl: passed('impl'), verify: qaFailed('verify'), 'commit-failures': {}
+  })
+  const res = await core.runEngine({ agent, pipeline })
+  assert.equal(res.status, 'needs_diagnosis')
+  const finding = res.hardFailures[0].blocking_findings[0]
+  assert.equal(finding.type, 'unreachable_repair_node')
+  assert.match(finding.detail, /0 of 2 attempts spent/)
+  assert.equal(agent.counters.repair, undefined)
+})
+
 test('runEngine: a structural failure on the repair node stops the run without a retry', async () => {
   // A recorded safety halt or a broken gate is not an attempt that fell short: dispatching
   // it again cannot make it truer, so the loop's budget does not apply to it.
