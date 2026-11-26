@@ -644,6 +644,34 @@ test('computeReady: a routed repair node still waits on a dependency outside its
   assert.deepEqual(ready, ['prep'])
 })
 
+// The waiver is only for a QA node that cannot run until the repair has: one that is ready,
+// or merely waiting for unrelated work, must run first — otherwise it would judge source
+// the repair is editing in the same wave.
+test('computeReady: a routed repair node waits for a sibling QA node that can still run', () => {
+  const independent = [
+    { node_id: 'impl', capability: 'x', hard_blocked_by: [], exit_artifacts: [] },
+    { node_id: 'docs', capability: 'x', hard_blocked_by: [], exit_artifacts: [] },
+    { node_id: 'qa-a', capability: 'x', hard_blocked_by: ['impl'], exit_artifacts: [] },
+    { node_id: 'qa-b', capability: 'x', hard_blocked_by: ['impl', 'docs'], exit_artifacts: [] },
+    { node_id: 'fix', capability: 'x', hard_blocked_by: ['qa-a', 'qa-b'], exit_artifacts: [] }
+  ]
+  const ids = done => core.computeReady(independent, new Set(done), pairCtx).map(n => n.node_id)
+  assert.deepEqual(ids(['impl', 'docs']), ['qa-b'], 'the sibling is ready: it runs, the repair waits')
+  assert.deepEqual(ids(['impl']), ['docs'], 'the sibling waits on unrelated work: so does the repair')
+  assert.deepEqual(ids(['impl', 'docs', 'qa-b']), ['fix'])
+})
+
+test('computeReady: a QA node of a loop that is not open is never waived', () => {
+  const other = { scope: 't', qa_node_ids: ['qa-c'], repair_node_id: 'fix', closure_node_ids: [], max_attempts: 2 }
+  const two = [...chained().slice(0, 3),
+    { node_id: 'qa-c', capability: 'x', hard_blocked_by: ['later'], exit_artifacts: [] },
+    { node_id: 'later', capability: 'x', hard_blocked_by: ['impl'], exit_artifacts: [] },
+    { node_id: 'fix', capability: 'x', hard_blocked_by: ['qa-a', 'qa-b', 'qa-c'], exit_artifacts: [] }]
+  const ready = core.computeReady(two, new Set(['impl']),
+    { loops: [PAIR_LOOP, other], open: new Map([['qa-a', PAIR_LOOP]]) }).map(n => n.node_id)
+  assert.deepEqual(ready, ['later'])
+})
+
 test('runEngine: a repair blocked behind never-run sibling QA nodes is dispatched, not reported exhausted', async () => {
   const ledger = makeLedgerDouble({})
   const agent = agentWith(ledger, {

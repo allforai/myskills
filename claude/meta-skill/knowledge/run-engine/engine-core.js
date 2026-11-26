@@ -239,14 +239,25 @@ function computeReady(nodes, done, repair) {
   // A repair node usually waits on every QA node of its loop, and some of those wait on the
   // one that failed, so they cannot run until it is repaired. Holding the repair node for
   // them left the loop open with nothing able to close it (2026-11-23). While one of its
-  // loops is open, the routed repair node therefore does not wait for the QA nodes of its own
-  // loops. Codex `_pending_state` makes a routed repair node ready outright; this engine
-  // dispatches waves in parallel, so every dependency outside those loops must still be
-  // complete — otherwise the repair could run beside a node it depends on.
+  // loops is open, the routed repair node therefore does not wait for a QA node of its own
+  // loops that itself waits, directly or through other nodes, on a routed QA failure: that
+  // node cannot run before the repair does. Codex `_pending_state` makes a routed repair
+  // node ready outright, one node at a time; this engine dispatches waves in parallel, so a
+  // QA node that can still run (or only waits on unrelated work) runs first, and every
+  // dependency outside those loops must be complete — otherwise the repair would edit the
+  // source a node it depends on is judging in the same wave.
   const routedRepairNodes = new Set([...open.values()].map(loop => loop.repair_node_id))
+  const byId = new Map(nodes.map(n => [n.node_id, n]))
+  const waitsOnOpen = (nodeId, seen = new Set()) => {
+    if (seen.has(nodeId)) return false
+    seen.add(nodeId)
+    return ((byId.get(nodeId) || {}).hard_blocked_by || []).some(dep =>
+      !done.has(dep) && (open.has(dep) || waitsOnOpen(dep, seen)))
+  }
   const ownLoopQa = nodeId => new Set(loops
     .filter(loop => loop && loop.repair_node_id === nodeId)
-    .flatMap(loop => loop.qa_node_ids || loop.qa_nodes || []))
+    .flatMap(loop => loop.qa_node_ids || loop.qa_nodes || [])
+    .filter(qa => waitsOnOpen(qa)))
   return nodes.filter(n => {
     if (done.has(n.node_id)) return false
     if (open.has(n.node_id)) return false          // the QA node waits for its declared repair
