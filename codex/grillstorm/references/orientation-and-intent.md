@@ -92,9 +92,39 @@ Purpose chains have source `evidence_verified`, `user_confirmed`, or `autonomous
 record why requested, evidence, protected constraint, rejected alternative/tradeoff, and
 observable acceptance. Repository evidence does not require user approval.
 
+### Question check
+
+A purpose chain explains why a request exists. It does not show that the request, carried out as
+stated, reaches the outcome: a faithful build of a wrongly framed request is still a miss. Every
+material request's chain therefore carries a `question_verdict` with its basis:
+
+- `holds` — answering the request in its ordinary sense reaches the observable outcome. This is
+  the expected verdict.
+- `misframed` — answering it as asked misses the outcome however well it is built, because a
+  premise it rests on is contradicted by evidence: a fact, a cause-and-effect link, the outcome
+  being within reach of what the goal controls, or earlier attempts of the same kind that left
+  the trouble in place or worse. Record the premise, the evidence against it, where the request
+  as asked goes wrong, and the restated question.
+- `undetermined` — a named fact not yet established would flip the verdict. Record the fact and
+  the source that would settle it; a discoverable one is investigated, not asked.
+
+The outcome and its tradeoffs are the user's and are never what a verdict overturns; a restated
+question keeps them and changes what is to be decided. These are not grounds for `misframed`: a
+mechanism that could be dropped or replaced (that is minimalism's subject, below), a factor the
+request did not mention, a failure that needs an extreme condition the evidence does not point
+toward, a larger product the user did not ask for, or the absence of a better design. Absolute
+wording ("prevent", "guarantee") is read at the strength the user would accept.
+
+A `misframed` verdict is never applied silently and never dropped silently. Before freeze it is a
+material decision: the user sees the evidence, the restated question with a recommendation, and
+what proceeding as asked would deliver; their choice is recorded as `user_confirmed`. When it
+changes the route it uses the pre-route purpose decision above, otherwise the normal decision
+Grill.
+
 After ordinary interaction ends, never reopen a “why” interview. Adopt and record the best
 purpose-preserving option inside frozen authority; otherwise defer only the affected scope and
-dependents while independent work continues.
+dependents while independent work continues. A request found `misframed` after freeze follows the
+same rule and is recorded `autonomous_post_freeze`.
 
 ## Purpose-complete minimalism
 
@@ -124,5 +154,6 @@ invalidate affected orientation claims and all transitive route/decision/spec/ta
 artifacts that depend on them. Re-investigate and regenerate only that subgraph.
 
 The final report discloses corrected misunderstandings, unresolved non-material unknowns, important
-intent classifications, mechanism-to-purpose reinterpretations, autonomous purpose-preserving
+intent classifications, mechanism-to-purpose reinterpretations, question verdicts other than
+`holds`, autonomous purpose-preserving
 choices, and material simplifications.

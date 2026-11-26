@@ -125,7 +125,8 @@ direction, interfaces, test seams, states, failure behavior, and completion proo
 accepted decisions and synthesize `program-spec.md`. Official grilling may confirm shared
 understanding. For every material request, separate the proposed mechanism from its pain,
 underlying purpose, protected constraint, and observable acceptance. Prefer the smallest
-purpose-complete option and persist its purpose chain.
+purpose-complete option and persist its purpose chain with its question verdict: whether the
+request, built as stated, reaches that outcome.
 
 **Exit:** every material human decision required by the official grill is answered and
 persisted; the program spec is internally closed.

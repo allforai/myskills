@@ -158,6 +158,13 @@ def test_intent_archaeology_and_purpose_complete_minimalism_propagate():
     assert "intent before mechanism" in official
     assert "Purpose chain:" in tasks
     assert "symmetric evidence" in review
+    # Question check: a verdict per material request, and a misframed one always reaches the user.
+    assert "`question_verdict`" in contract
+    for verdict in ("`holds`", "`misframed`", "`undetermined`"):
+        assert verdict in contract
+    assert "never applied silently and never dropped silently" in normalized_contract
+    skill = " ".join((ROOT / "SKILL.md").read_text(encoding="utf-8").split())
+    assert "purpose chain with its question verdict" in skill
 
 
 def test_unattended_is_highest_workflow_invariant_and_summary_gates_are_forbidden():
