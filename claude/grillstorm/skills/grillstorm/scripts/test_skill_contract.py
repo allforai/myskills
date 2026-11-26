@@ -176,6 +176,9 @@ def test_intent_archaeology_and_purpose_complete_minimalism_propagate():
     assert "never changes the acceptance command" in diagnosis
     assert "is the same plan again, not a repair" in diagnosis
     assert "A fix the reporter names is a requested mechanism" in routing
+    critic = " ".join((ROOT / "prompts/spec-closure-critic.md").read_text(encoding="utf-8").split())
+    assert "A purpose chain without a question verdict" in critic
+    assert "Judge the verdict against the evidence, not its wording" in critic
 
 
 def test_unattended_is_highest_workflow_invariant_and_summary_gates_are_forbidden():

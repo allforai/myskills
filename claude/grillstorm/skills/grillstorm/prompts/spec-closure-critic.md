@@ -20,6 +20,12 @@ minimalism symmetrically: unsupported abstractions block, but deleting/simplifyi
 behavior also blocks without evidence that purpose and protected constraints are absent or
 preserved.
 
+A purpose chain without a question verdict (`references/orientation-and-intent.md`) is
+incomplete. Judge the verdict against the evidence, not its wording. These block: a `holds` whose
+basis only restates the request or that an inspectable observation contradicts; a `misframed`
+with no contradicting evidence; a `misframed` restatement specified without the user's recorded
+choice or a post-freeze record.
+
 Return only:
 
 ```json
