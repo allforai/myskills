@@ -18,7 +18,7 @@
     },
     {
       "name": "grillstorm",
-      "version": "0.26.1",
+      "version": "0.27.0",
       "source": "./claude/grillstorm/",
       "description": "Official-skill orchestrator plus concurrent unattended execution. Routes design through installed Matt Pocock skills and executes approved work in isolated worktrees."
     }
