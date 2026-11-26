@@ -148,9 +148,9 @@ test('runEngine does not commit a repair node that only delivered', async () => 
 // --- what the measurement refuses, at the same real boundary ---
 
 const declared = { node_id: 'repair', exit_artifacts: ['repair.json'] }
-const open = digest => ({ qa: ['verify'],
+const open = (digest, extra = {}) => ({ qa: ['verify'],
   before: { artifacts: [{ path: 'repair.json', exists: true, digest }],
-    withheld_by: ['verify'], binding_identity: 'snapshot-a', readiness_status: 'valid' } })
+    withheld_by: ['verify'], binding_identity: 'snapshot-a', readiness_status: 'valid' }, ...extra })
 const gateWith = measurement => ({ node_id: 'repair', status: 'repair', blocking_findings: [], measurement })
 // The checker's shape, as landed: digest always printed (null with digest_error when it
 // cannot be read), and binding_identity paired with the node's current readiness_status.
@@ -212,6 +212,23 @@ test('measuredDelivery: a gate withheld for any other reason is not a delivery',
   assert.equal(core.measuredDelivery(declared, measured({ withheld_by: [] }), open('before')), null)
   assert.equal(core.measuredDelivery(declared, measured({ withheld_by: ['verify', 'somewhere-else'] }),
     open('before')), null)
+})
+
+// 2026-11-24: a repair that edits shared source stales completed work beside it; those
+// completions are re-checked and rerun after the delivery, so they do not refuse it.
+test('measuredDelivery: completions the repair made stale do not withhold its delivery', () => {
+  assert.ok(core.measuredDelivery(declared, measured({ withheld_by: ['verify', 'lint'] }),
+    open('before', { completed: ['build', 'lint'] })))
+})
+
+test('measuredDelivery: a sibling QA node of the same loop that has not run does not withhold it', () => {
+  assert.ok(core.measuredDelivery(declared, measured({ withheld_by: ['verify', 'verify-b'] }),
+    open('before', { loop_qa: ['verify', 'verify-b'] })))
+})
+
+test('measuredDelivery: a withholder that is neither completed nor in the loop still refuses', () => {
+  assert.equal(core.measuredDelivery(declared, measured({ withheld_by: ['verify', 'running-now'] }),
+    open('before', { completed: ['build'], loop_qa: ['verify'] })), null)
 })
 
 test('measuredDelivery: an absent measurement, or one missing the requested fields, is not a delivery', () => {

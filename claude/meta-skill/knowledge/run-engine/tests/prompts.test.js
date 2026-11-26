@@ -115,6 +115,10 @@ test('transitionReceiptError accepts only a recorded receipt for this node', () 
   assert.match(core.transitionReceiptError({ status: 'recorded', node_id: 'a' }, 'a'), /transition_index/)
 })
 
+test('deliveryNote never lets the repair publish a QA node\'s evidence', () => {
+  assert.match(core.deliveryNote({ qa: ['verify'] }), /never publish .*QA node/i)
+})
+
 test('deliveryNote is empty for an ordinary dispatch', () => {
   assert.equal(core.deliveryNote(null), '')
   assert.doesNotMatch(core.runNodePrompt({ node_id: 'n', node_spec_path: 's.md' }, ''), /freshness publish being refused/)

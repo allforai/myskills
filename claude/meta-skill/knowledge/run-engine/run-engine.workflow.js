@@ -440,6 +440,8 @@ function deliveryNote(delivery) {
     'you finish, each node whose file you changed must have valid evidence again — observe it, run',
     'its own declared validation commands and publish it through the freshness helper. If its',
     'validation fails on your change, the change is wrong.',
+    'Never publish a QA node\'s evidence; the engine re-checks every completed node after your',
+    'delivery and reruns the ones that went stale.',
     'Make the repair, write your exit artifacts, run your own',
     'validation, and return "passed" when your own work is done; the engine measures what you',
     'delivered and reruns the QA node, which judges it.'
@@ -733,8 +735,16 @@ function measuredDelivery(node, gate, open) {
     const entry = measured.get(rel)
     if (!entry || entry.exists !== true || entry.status_error) return null
   }
-  // The gate must be withholding this node for the loop's own reason and nothing else.
-  const expected = new Set((open && open.qa) || [])
+  // The gate must be withholding this node, and only for reasons the loop itself resolves:
+  // the QA nodes of its own loop (failed, or not yet run because they wait on the failed
+  // one), and nodes that were complete when this attempt was dispatched. A repair that edits
+  // shared source stales completed work beside it by doing its job; refusing the delivery
+  // for that charged every real repair an attempt (2026-11-24). Those completions are
+  // re-checked after the delivery and rerun before the QA rerun (remeasureCompletions), so
+  // nothing stale is trusted. Codex `repair_delivered` never reads the withholders at all.
+  // A node that is neither — typically one still running in the same wave — still refuses.
+  const expected = new Set([...((open && open.qa) || []), ...((open && open.loop_qa) || []),
+    ...((open && open.completed) || [])])
   if (m.withheld_by.length === 0 || !m.withheld_by.every(id => expected.has(id))) return null
   // A digest is always printed for a readable file inside the project, so a null one means
   // missing, outside the project root, or unreadable — never a delivery, whatever `exists`
@@ -862,7 +872,7 @@ async function runNode(node, agent, policy = {}, deliveryOnly = null, note = '')
           ...(measureInstead ? r.blocking_findings || [] : []), {
             type: 'unmeasured_repair_delivery',
             detail: 'the gate did not measure this repair as having delivered its declared exit ' +
-                    'artifacts, bound to an input snapshot, withheld only by its own QA node'
+                    'artifacts, withheld only by its own loop\'s QA nodes and completed nodes'
           }] }
       }
       if (gate.status === 'hard_fail') {
@@ -1220,8 +1230,12 @@ async function runEngine({ agent: sessionAgent, pipeline, log = () => {}, phase 
       const before = await relay(agent, measurePrompt(node), {
         schema: MEASUREMENT_SCHEMA, label: `measure:${repairNodeId}`
       })
+      const loopQa = [...new Set(repair.loops
+        .filter(loop => loop && loop.repair_node_id === repairNodeId)
+        .flatMap(loop => loop.qa_node_ids || loop.qa_nodes || []))]
       openDelivery.set(repairNodeId, { qa: qaIds, authorized_qa: authorizedQa,
-        authorization_id: grantId, before: (before && before.measurement) || null })
+        authorization_id: grantId, before: (before && before.measurement) || null,
+        completed: [...done], loop_qa: loopQa })
     }
     // Workflow pipelines have no stage barrier. Hold every completion until all
     // in-flight results are known, otherwise a late safety halt can follow a sibling's
