@@ -172,6 +172,25 @@ def test_a_path_the_project_starts_ignoring_is_reclassified_not_changed(tmp_path
     assert "notes.txt" in checked["uncertain_inputs"], checked["uncertain_inputs"]
 
 
+def test_an_ignored_output_that_was_also_deleted_is_reclassified_not_removed(tmp_path):
+    """Ignoring an output directory and cleaning it out is one decision, not a source removal."""
+    import subprocess
+
+    project(tmp_path, confirmed=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "out.txt").write_text("built\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("kept\n", encoding="utf-8")
+    publish_contract(tmp_path, verification_command=LEGACY_CHECK)
+
+    (tmp_path / ".gitignore").write_text("build/\n", encoding="utf-8")
+    (tmp_path / "build" / "out.txt").unlink()
+    (tmp_path / "notes.txt").unlink()
+    _, checked = freshness_invoke(tmp_path, "check")
+    assert "build/out.txt" not in checked["uncertain_inputs"], checked["uncertain_inputs"]
+    assert "notes.txt" in checked["uncertain_inputs"], "a removed file the project does not ignore is still reported"
+
+
 def test_a_hosts_generated_entry_points_are_not_product_source(tmp_path):
     """`.pi/skills/run/SKILL.md` is the flow writing down how to run itself."""
     project(tmp_path, confirmed=True)

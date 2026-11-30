@@ -253,9 +253,14 @@ Unattended execution reports unresolved conflicts and refuses the affected work;
 never interviews and never assumes acceptance. Resolution returns to the
 interactive bootstrap entry and continues from the retained conflict.
 
-A node a diagnosis reset — its latest transition is `superseded` — claims no completion:
-the readiness `stale_evidence` blocker does not hold it, because the rerun the reset ordered
-is the repair. The artifact gate still withholds it until it republishes.
+A node a diagnosis reset — its latest transition is `superseded` — or whose latest attempt
+`failed` claims no completion: the readiness `stale_evidence` blocker does not hold it,
+because rerunning it is the repair. The artifact gate still withholds it until it
+republishes.
+
+A recorded path the project now ignores is reclassified, not changed — whether the file is
+still on disk or the ignored directory was also cleaned out. A removed file the project
+does not ignore is still reported.
 
 A read a node registers after it published, of a file outside its declared inputs (a repair
 pass reading what other nodes produced), is the node's own observation growing, not an

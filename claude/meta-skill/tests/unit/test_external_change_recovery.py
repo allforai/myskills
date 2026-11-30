@@ -1086,3 +1086,23 @@ def test_a_reset_node_is_not_kept_from_rerunning_by_the_evidence_the_reset_withd
     blockers = _readiness(tmp_path)[1]["blockers"]
     assert not [b for b in blockers if b["node_id"] == NODE and b["code"] == "stale_evidence"], blockers
     assert _artifacts(tmp_path)["all_exist"] is False, "the gate still withholds the node until it reruns"
+
+
+@pytest.mark.parametrize("host", HOSTS)
+def test_a_node_whose_latest_attempt_failed_is_not_kept_from_rerunning_by_its_stale_evidence(tmp_path, host):
+    """A failed latest transition claims no completion. `compute_reset_closure.py --apply`
+    supersedes only completed transitions, so without this nothing could make the node
+    startable again once its upstream was reset, and one node waiting to rerun stopped the run."""
+    drift_project(tmp_path, host)
+    _wave(tmp_path, "begin-wave", "repair")
+    (tmp_path / "orders.py").write_text(CONFLICTING)
+    _wave(tmp_path, "end-wave", "repair")
+    assert NODE in [b["node_id"] for b in _readiness(tmp_path)[1]["blockers"] if b["code"] == "stale_evidence"]
+
+    workflow = json.loads((tmp_path / WORKFLOW).read_text())
+    workflow["transition_log"].append({"node_id": NODE, "status": "failed", "error": "QA failed",
+                                       "artifacts_created": []})
+    write(tmp_path, WORKFLOW, workflow)
+    blockers = _readiness(tmp_path)[1]["blockers"]
+    assert not [b for b in blockers if b["node_id"] == NODE and b["code"] == "stale_evidence"], blockers
+    assert _artifacts(tmp_path)["all_exist"] is False, "the gate still withholds the node until it reruns"

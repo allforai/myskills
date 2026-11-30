@@ -707,14 +707,20 @@ def _validate_repair_loop_spec(spec: dict, nodes: list[dict], blockers: list[dic
 
 
 def _reset_nodes(workflow: dict) -> set:
-    """Nodes a diagnosis reset (`compute_reset_closure.py --apply`) that have not run since."""
+    """Nodes whose latest transition claims no completion, so rerunning them is the repair.
+
+    Either a diagnosis reset them (`compute_reset_closure.py --apply` supersedes a
+    completion) and they have not run since, or their latest attempt failed. A reset
+    supersedes only completed transitions, so a failed node whose upstream was reset had
+    no operation that could make it startable again, and it stopped the whole run.
+    """
     latest: dict = {}
     log = workflow.get("transition_log") if isinstance(workflow, dict) else None
     for entry in log if isinstance(log, list) else []:
         node_id = entry.get("node_id", entry.get("node")) if isinstance(entry, dict) else None
         if isinstance(node_id, str):
             latest[node_id] = entry.get("status")
-    return {node_id for node_id, status in latest.items() if status == "superseded"}
+    return {node_id for node_id, status in latest.items() if status in ("superseded", "failed")}
 
 
 def _late_reads(project_root: Path, node: dict) -> set:
@@ -740,9 +746,9 @@ def _stale_evidence_blocks_start(node: dict, freshness: dict, reset: bool = Fals
     not repair it), and published evidence exists at all (a completion claim is at risk
     however the input is declared).
 
-    A node a diagnosis reset claims nothing: the run withdrew its completion and will run
-    it again, and that rerun is the repair. Its old evidence is what the diagnosis found
-    wrong, so it cannot be why the run that would replace it may not start.
+    A node a diagnosis reset, or whose latest attempt failed, claims nothing: the run will
+    run it again, and that rerun is the repair. Its old evidence is what the diagnosis or
+    the failure found wrong, so it cannot be why the run that would replace it may not start.
     """
     if reset:
         return False

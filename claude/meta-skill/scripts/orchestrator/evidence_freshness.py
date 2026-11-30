@@ -694,10 +694,24 @@ def reclassified(root, path, current):
     What counts as product source is the project's own statement, and that statement
     can change — an ignore rule added, or a build tree the inventory now recognises as
     generated. A file that left the inventory without leaving the disk was reclassified,
-    not edited, so it is not a product change waiting for anyone's decision. A recorded
-    path that is gone from disk as well is an ordinary removal and still reported.
+    not edited, so it is not a product change waiting for anyone's decision. So was one
+    the project now ignores and has also cleaned out: ignoring an output directory and
+    deleting what was in it is one decision. A recorded path that is gone from disk and
+    that the project does not ignore is an ordinary removal and still reported.
     """
-    return path not in current and (root / path).is_file()
+    if path in current:
+        return False
+    return (root / path).is_file() or _memoized(('ignored', path), lambda: _ignored(root, path))
+
+
+def _ignored(root, path):
+    """Whether the project's own ignore rules cover this path (False when Git cannot say)."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
+    try:
+        return subprocess.run(['git', '-C', str(root), 'check-ignore', '-q', '--', path],
+                              capture_output=True, timeout=30, env=env).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
 
 
 def unmapped_changes(root, workflow, state):
