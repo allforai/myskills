@@ -4,10 +4,10 @@ description: >
   Meta-skill generator for the myskills ecosystem. Analyzes target projects and generates
   project-specific skills (node-specs), a workflow plan, and the orchestrator
   command. Use /bootstrap to analyze a project, then /run to execute any workflow.
-version: "0.38.0"
+version: "0.39.0"
 ---
 
-# Meta-Skill v0.38.0
+# Meta-Skill v0.39.0
 
 > Unified skill generator — replaces 6 specialized plugins with /bootstrap + /run.
 
