@@ -199,6 +199,15 @@ def _try_create_issue(body: str, category: str) -> dict:
     }
 
 
+def _installed_version(project_root: Path) -> str | None:
+    """The version the project's copied runtime came from (runtime_install.py's stamp)."""
+    try:
+        stamp = json.loads((project_root / ".allforai/bootstrap/runtime-install.json").read_text())
+        return str(stamp["plugin_version"]) if stamp.get("plugin_version") else None
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
 def record_feedback(project_root: Path, *, message: str | None, category: str, mode: str, version: str | None = None) -> dict:
     project_root = project_root.resolve()
     raw = message or _collect_learned(project_root)
@@ -206,7 +215,7 @@ def record_feedback(project_root: Path, *, message: str | None, category: str, m
         return {"status": "skipped", "reason": "no_feedback_content"}
 
     sanitized_message = _sanitize(raw, project_root=project_root)
-    body = _issue_body(category, sanitized_message, version)
+    body = _issue_body(category, sanitized_message, version or _installed_version(project_root))
     privacy_findings = _privacy_findings(body, project_root=project_root)
     if privacy_findings:
         md_path, json_path = _write_pending(project_root, body, category, mode, privacy_findings)

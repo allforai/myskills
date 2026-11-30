@@ -61,6 +61,23 @@ restart it blindly. If stopping is required, report the exact blocker and remain
 work in the final reply. Do not imply background execution will continue after the
 turn ends unless a persistent supervised runner actually exists.
 
+## Runtime Version Notice
+
+<!-- clause:run-runtime-version-notice@84c6dbbd -->
+First, before the preflight, ask the project's copied runtime which version it is:
+
+<!-- snippet:runtime-status -->
+```bash
+python3 .allforai/bootstrap/scripts/runtime_install.py status .
+```
+
+This is advice, never a gate: it does not block, delay or ask, and a missing script or any
+error here is ignored. When the JSON it prints carries a non-null `notice`, show it to the
+user at once and repeat it verbatim in whichever report ends this run — including the
+report of a run the preflight stops, where it also names the remedy for a blocker a newer
+version already fixes. List `modified` copies (files changed by hand since they were
+installed) the same way. Never edit a copied helper or `.allforai/codex/flow.py` by hand.
+
 ## Preflight Gate
 
 Before executing any workflow node:

@@ -42,6 +42,23 @@ and recorded freshness state are valid. Malformed declarations or unreadable sta
 even retained nodes because their dependency impact cannot be established.
 Project docs under `docs/bootstrap/` may be updated, but they should not be the only completion signal for a node.
 
+## Runtime Version Notice
+
+<!-- clause:run-runtime-version-notice@84c6dbbd -->
+First, before the preflight, ask the project's copied runtime which version it is:
+
+<!-- snippet:runtime-status -->
+```bash
+python3 .allforai/bootstrap/scripts/runtime_install.py status .
+```
+
+This is advice, never a gate: it does not block, delay or ask, and a missing script or any
+error here is ignored. When the JSON it prints carries a non-null `notice`, show it to the
+user at once and repeat it verbatim in whichever report ends this run — including the
+report of a run the preflight stops, where it also names the remedy for a blocker a newer
+version already fixes. List `modified` copies (files changed by hand since they were
+installed) the same way. Never edit a copied helper by hand.
+
 ## Preflight Gate
 
 Before executing any workflow node:

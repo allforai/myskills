@@ -24,7 +24,8 @@ TEMPLATES = {
     'pi': REPO / 'pi/meta-skill/knowledge/orchestrator-template.md',
 }
 # Every snippet name a template may use; each is executed by a test below.
-EXECUTED = {'preflight-readiness', 'repair-ledger-initialize', 'freshness-publish', 'record-transition'}
+EXECUTED = {'preflight-readiness', 'repair-ledger-initialize', 'freshness-publish', 'record-transition',
+            'runtime-status'}
 NODE = 'deliver-export'
 PASSING = json.dumps([sys.executable, '-c', 'pass'])
 FAILING = json.dumps([sys.executable, '-c', 'raise SystemExit(3)'])
@@ -100,6 +101,29 @@ def test_a_shell_block_under_any_fence_spelling_must_be_classified(tmp_path, fen
 def test_every_bash_block_in_the_run_templates_is_classified(host):
     problems = unclassified(TEMPLATES[host])
     assert problems == [], f'{TEMPLATES[host]}:\n' + '\n'.join(problems)
+
+
+@pytest.mark.parametrize('host', sorted(TEMPLATES))
+def test_runtime_status_snippet_runs_in_an_installed_project(tmp_path, host):
+    sys.path.insert(0, str(SCRIPTS / 'orchestrator'))
+    import runtime_install
+    adapter = TEMPLATES[host].parents[1]
+    canonical = TEMPLATES['claude'].parents[1]
+    installed = subprocess.run(
+        [sys.executable, '-B', str(SCRIPTS / 'orchestrator/runtime_install.py'), 'install', '--host', host,
+         '--host-root', str(adapter), '--canonical-root', str(canonical), str(tmp_path)],
+        capture_output=True, text=True)
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    result = run(tmp_path, snippet(TEMPLATES[host], 'runtime-status'))
+    report = json.loads(result.stdout)
+    assert report['status'] == 'stamped', result.stdout + result.stderr
+    assert report['plugin_version'] == runtime_install.adapter_version(host, adapter)
+
+
+@pytest.mark.parametrize('host', sorted(TEMPLATES))
+def test_the_status_snippet_comes_before_the_preflight(host):
+    text = TEMPLATES[host].read_text(encoding='utf-8')
+    assert 0 < text.index('<!-- snippet:runtime-status -->') < text.index('<!-- snippet:preflight-readiness -->')
 
 
 @pytest.mark.parametrize('host', sorted(TEMPLATES))

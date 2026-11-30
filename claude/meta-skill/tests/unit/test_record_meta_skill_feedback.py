@@ -62,3 +62,27 @@ def test_record_feedback_redacts_project_name_and_paths(tmp_path, monkeypatch):
     assert str(project) not in body
     assert "api_key=abc" not in body
     assert result["status"] == "pending_github_issue"
+
+
+def _pending_body(project):
+    return "\n".join(p.read_text() for p in sorted((project / ".allforai").rglob("*.md")))
+
+
+def test_feedback_takes_its_version_from_the_install_stamp(tmp_path, monkeypatch):
+    """Fifteen reports in the inbox said `unknown`: nothing told the helper what was installed."""
+    monkeypatch.setattr(_feedback, "_candidate_repos", lambda project_root: [])
+    stamped = tmp_path / "stamped"
+    _write(stamped, ".allforai/bootstrap/runtime-install.json",
+           '{"schema_version": 1, "host": "claude", "plugin_version": "0.38.7", "plan_contract": 1, "files": {}}')
+    record_feedback(stamped, message="workflow expansion gap", category="workflow-gap", mode="draft")
+    assert "Meta-skill version: 0.38.7" in _pending_body(stamped)
+
+    explicit = tmp_path / "explicit"
+    _write(explicit, ".allforai/bootstrap/runtime-install.json", '{"plugin_version": "0.38.7", "files": {}}')
+    record_feedback(explicit, message="workflow expansion gap", category="workflow-gap", mode="draft", version="1.2.3")
+    assert "Meta-skill version: 1.2.3" in _pending_body(explicit)
+
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    record_feedback(bare, message="workflow expansion gap", category="workflow-gap", mode="draft")
+    assert "Meta-skill version: unknown" in _pending_body(bare)

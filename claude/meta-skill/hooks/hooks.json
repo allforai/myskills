@@ -1,6 +1,16 @@
 {
-  "description": "Refuse model-side Skill calls to the user-only entries (/bootstrap, /setup). User-typed slash commands bypass this hook.",
+  "description": "Refuse model-side Skill calls to the user-only entries (/bootstrap, /setup); user-typed slash commands bypass that hook. At session start, say when the project's copied runtime is older than the installed plugin.",
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/runtime-notice.sh"
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Skill",

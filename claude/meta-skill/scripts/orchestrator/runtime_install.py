@@ -220,13 +220,61 @@ def install(args):
             'plan_contract': record['plan_contract'], 'files': len(record['files'])}
 
 
+def version_key(version):
+    """Order versions by every integer in them: `0.38.0-codex.2` -> (0, 38, 0, 2)."""
+    return tuple(int(part) for part in re.findall(r'\d+', version or ''))
+
+
+REFRESH_ENTRY = {'claude': '/meta-skill:setup refresh',
+                 'codex': 'setup refresh through the meta-skill command router',
+                 'pi': '/skill:setup refresh'}
+
+
+def registered_version(host, record=None):
+    """The version the host itself says is installed, or None. No path is kept in the project
+    for this on Claude and Codex: each has its own record of what is installed. Pi has none,
+    so its stamp carries the package root."""
+    try:
+        if host == 'claude':
+            home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+            plugins = json.loads((home / 'plugins/installed_plugins.json').read_text())['plugins']
+            for name, installs in sorted(plugins.items()):
+                if name.startswith('meta-skill@') and installs:
+                    return str(installs[0]['version'])
+            return None
+        if host == 'codex':
+            home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
+            return adapter_version('codex', home / 'skill-bundles/meta-skill')
+        if host == 'pi' and record and record.get('host_root'):
+            return adapter_version('pi', record['host_root'])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return None
+
+
 def status(args):
-    record = read_stamp(args.project_root)
+    root = Path(args.project_root)
+    record = read_stamp(root)
+    host = (record or {}).get('host') or args.host
+    if args.host_root and args.host:      # asked by the adapter itself (the Claude session hook)
+        host, installed = args.host, adapter_version(args.host, args.host_root)
+    else:
+        installed = registered_version(host, record) if host in HOSTS else None
+    report = {'status': 'unstamped', 'plugin_version': None, 'modified': [],
+              'adapter_version': installed, 'notice': None}
+    entry = REFRESH_ENTRY.get(host, '')
     if record is None:
-        return {'status': 'unstamped', 'plugin_version': None, 'modified': []}
-    modified = locally_modified(args.project_root, record)
-    return {'status': 'modified' if modified else 'stamped',
-            'plugin_version': record.get('plugin_version'), 'modified': modified}
+        if installed and (root / BOOTSTRAP / 'workflow.json').is_file():
+            report['notice'] = (f"This project's copied scripts carry no version; the installed plugin is "
+                                f"{installed}. Run {entry} to update them.")
+        return report
+    modified = locally_modified(root, record)
+    stamped = record.get('plugin_version')
+    report.update(status='modified' if modified else 'stamped', plugin_version=stamped, modified=modified)
+    if installed and stamped and version_key(installed) > version_key(str(stamped)):
+        report['notice'] = (f'Project copies are meta-skill {stamped}; the installed plugin is {installed}. '
+                            f'Run {entry} to update them.')
+    return report
 
 
 def main(argv=None):
@@ -241,7 +289,8 @@ def main(argv=None):
         try:
             print(json.dumps(status(args)))
         except Exception:   # status is advisory: it never fails a run
-            print(json.dumps({'status': 'unstamped', 'plugin_version': None, 'modified': []}))
+            print(json.dumps({'status': 'unstamped', 'plugin_version': None, 'modified': [],
+                              'adapter_version': None, 'notice': None}))
         return 0
     try:
         if not args.host:

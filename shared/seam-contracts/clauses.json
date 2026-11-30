@@ -14,6 +14,18 @@
       ]
     },
     {
+      "id": "run-runtime-version-notice",
+      "rule": "Every /run asks the copied runtime its version before the preflight and repeats a non-null notice in the report that ends the run; it never blocks or asks.",
+      "authority": {"path": "claude/meta-skill/knowledge/orchestrator-template.md",
+                    "require": ["runtime_install.py status .", "never a gate"]},
+      "copies": [
+        {"path": "codex/meta-skill/knowledge/orchestrator-template.md",
+         "require": ["runtime_install.py status .", "never a gate"]},
+        {"path": "pi/meta-skill/knowledge/orchestrator-template.md",
+         "require": ["runtime_install.py status .", "never a gate"]}
+      ]
+    },
+    {
       "id": "run-repair-ledger-origin",
       "rule": "The repair ledger is initialized before the first node; a run that executed first recovers only through verified adopt_history — the zero-spend absence form, or reconstruction from the transition log.",
       "authority": {"path": "claude/meta-skill/knowledge/orchestrator-template.md",

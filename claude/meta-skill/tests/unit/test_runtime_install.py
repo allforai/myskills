@@ -188,6 +188,119 @@ def test_status_names_a_locally_edited_copy(tmp_path):
     assert code == 0 and report['status'] == 'modified' and report['modified'] == [edited]
 
 
+# --- status against the installed adapter ---------------------------------------------
+
+REFRESH = {'claude': '/meta-skill:setup refresh', 'codex': 'setup refresh', 'pi': '/skill:setup refresh'}
+NOWHERE = {'CLAUDE_CONFIG_DIR': '/nonexistent/claude', 'CODEX_HOME': '/nonexistent/codex'}
+
+
+def registry(tmp_path, host, version, adapter=None):
+    """Make the host's own record of what is installed say `version`; returns the env for it."""
+    if host == 'claude':
+        home = tmp_path / 'claude-home'
+        (home / 'plugins').mkdir(parents=True, exist_ok=True)
+        (home / 'plugins/installed_plugins.json').write_text(json.dumps(
+            {'version': 2, 'plugins': {'meta-skill@somewhere': [{'version': version, 'installPath': 'x'}]}}))
+        return {'CLAUDE_CONFIG_DIR': str(home)}
+    if host == 'codex':
+        bundle = tmp_path / 'codex-home/skill-bundles/meta-skill'
+        bundle.mkdir(parents=True, exist_ok=True)
+        (bundle / 'SKILL.md').write_text(f'---\nname: meta-skill\nmetadata:\n  version: "{version}"\n---\n')
+        return {'CODEX_HOME': str(tmp_path / 'codex-home')}
+    manifest = json.loads((adapter / 'package.json').read_text())
+    (adapter / 'package.json').write_text(json.dumps({**manifest, 'version': version}))
+    return {}
+
+
+def stamped_project(tmp_path, host):
+    """An installed project and, for Pi, the private adapter its stamp points at."""
+    root = project(tmp_path)
+    adapter = mutable_adapter(tmp_path, 'pi') if host == 'pi' else None
+    assert install(host, root, adapter)[0] == 0
+    return root, adapter
+
+
+@pytest.mark.parametrize('host', HOSTS)
+def test_status_notices_a_newer_adapter(tmp_path, host):
+    root, adapter = stamped_project(tmp_path, host)
+    was = stamp(root)['plugin_version']
+    code, report, _ = run('status', root, env={**NOWHERE, **registry(tmp_path, host, '99.0.0', adapter)})
+    assert code == 0 and report['adapter_version'] == '99.0.0'
+    assert was in report['notice'] and '99.0.0' in report['notice'] and REFRESH[host] in report['notice']
+
+
+@pytest.mark.parametrize('host', HOSTS)
+@pytest.mark.parametrize('case', ['missing', 'equal', 'older'])
+def test_status_says_nothing_when_the_adapter_is_missing_equal_or_older(tmp_path, host, case):
+    root, adapter = stamped_project(tmp_path, host)
+    env = dict(NOWHERE)
+    if case == 'missing':
+        if adapter:
+            shutil.rmtree(adapter)
+    else:
+        env.update(registry(tmp_path, host, stamp(root)['plugin_version'] if case == 'equal' else '0.0.1', adapter))
+    code, report, _ = run('status', root, env=env)
+    assert code == 0 and report['notice'] is None and report['status'] == 'stamped'
+
+
+def test_a_suffix_only_bump_is_newer(tmp_path):
+    assert runtime_install.version_key('0.38.0-codex.2') > runtime_install.version_key('0.38.0-codex.1')
+    assert runtime_install.version_key('0.38.0-pi.1') > runtime_install.version_key('0.37.9-pi.9')
+    assert runtime_install.version_key('0.38.0') == (0, 38, 0)
+
+
+def test_an_unstamped_bootstrapped_project_is_told_about_refresh(tmp_path):
+    root = project(tmp_path)
+    code, report, _ = run('status', '--host', 'claude', '--host-root', CLAUDE, root, env=NOWHERE)
+    assert code == 0 and report['status'] == 'unstamped'
+    assert 'carry no version' in report['notice'] and REFRESH['claude'] in report['notice']
+    (root / '.allforai/bootstrap/workflow.json').unlink()
+    assert run('status', '--host', 'claude', '--host-root', CLAUDE, root, env=NOWHERE)[1]['notice'] is None
+
+
+def test_locally_edited_copies_are_named_in_the_notice_free_report(tmp_path):
+    root, _ = stamped_project(tmp_path, 'claude')
+    with (root / '.allforai/bootstrap/scripts/run_safety.py').open('a') as stream:
+        stream.write('\n')
+    report = run('status', root, env=NOWHERE)[1]
+    assert report['status'] == 'modified' and report['notice'] is None
+
+
+# --- the Claude session hook ------------------------------------------------------------
+
+HOOK = CLAUDE / 'hooks/runtime-notice.sh'
+
+
+def hook(cwd, plugin_root, env=None):
+    return subprocess.run(['sh', str(HOOK)], cwd=cwd, capture_output=True, text=True,
+                          env={**os.environ, **NOWHERE, 'CLAUDE_PLUGIN_ROOT': str(plugin_root), **(env or {})})
+
+
+def test_the_session_hook_speaks_only_in_a_bootstrapped_project(tmp_path):
+    empty = tmp_path / 'empty'
+    empty.mkdir()
+    quiet = hook(empty, CLAUDE)
+    assert quiet.returncode == 0 and quiet.stdout == ''
+
+    root, _ = stamped_project(tmp_path, 'claude')
+    current = hook(root, CLAUDE)
+    assert current.returncode == 0 and current.stdout == '', current.stdout
+
+    (root / STAMP).unlink()
+    told = hook(root, CLAUDE)
+    assert told.returncode == 0 and REFRESH['claude'] in told.stdout
+
+    broken = hook(root, tmp_path / 'no-such-plugin')
+    assert broken.returncode == 0 and broken.stdout == ''
+
+
+def test_the_session_hook_is_registered():
+    hooks = json.loads((CLAUDE / 'hooks/hooks.json').read_text())['hooks']
+    commands = [h['command'] for group in hooks['SessionStart'] for h in group['hooks']]
+    assert any('runtime-notice.sh' in command for command in commands)
+    assert any('user-only-skills.sh' in h['command'] for group in hooks['PreToolUse'] for h in group['hooks'])
+
+
 # --- the list itself -------------------------------------------------------------------
 
 @pytest.mark.parametrize('host', HOSTS)
