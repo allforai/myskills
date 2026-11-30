@@ -228,6 +228,9 @@ python3 <codex-root>/scripts/orchestrator/runtime_install.py install --host code
 ```
 
 `<codex-root>` is this adapter's root (the folder holding `AGENTS.md`, `scripts/` and `knowledge/`).
+This command replaces canonical Step 6.2: never run the installer as the canonical text writes it,
+with `--host claude`. That would put Claude's run entry and engine into a Codex project and record the
+install as Claude's.
 Its receipt must say `"status": "installed"`; on a refusal, stop and report the reason. It also
 writes `.allforai/bootstrap/runtime-install.json` (the adapter version, the plan contract and a
 hash per file), which is how the run and `setup refresh` later know what the project is running.

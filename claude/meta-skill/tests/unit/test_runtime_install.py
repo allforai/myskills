@@ -288,10 +288,26 @@ def test_the_session_hook_speaks_only_in_a_bootstrapped_project(tmp_path):
 
     (root / STAMP).unlink()
     told = hook(root, CLAUDE)
-    assert told.returncode == 0 and REFRESH['claude'] in told.stdout
+    assert told.returncode == 0
+    shown = json.loads(told.stdout)
+    # systemMessage is what the user sees; plain stdout would reach only the model's context
+    assert REFRESH['claude'] in shown['systemMessage']
+    assert shown['hookSpecificOutput']['hookEventName'] == 'SessionStart'
+    assert REFRESH['claude'] in shown['hookSpecificOutput']['additionalContext']
 
     broken = hook(root, tmp_path / 'no-such-plugin')
     assert broken.returncode == 0 and broken.stdout == ''
+
+
+def test_the_session_hook_is_silent_in_another_hosts_project(tmp_path):
+    """A Codex project opened in Claude must not be told to run Claude's refresh over it."""
+    root = project(tmp_path)
+    assert install('codex', root)[0] == 0
+    adapter = mutable_adapter(tmp_path, 'claude')
+    bump(adapter)
+    assert hook(root, adapter).stdout == ''
+    report = run('status', '--host', 'claude', '--host-root', adapter, root, env=NOWHERE)[1]
+    assert report['notice'] is None and report['status'] == 'stamped'
 
 
 def test_the_session_hook_is_registered():
@@ -508,6 +524,60 @@ def test_refresh_from_a_stale_claude_session_is_refused(tmp_path):
     assert report['installed_version'] == '99.0.0'
     assert report['loaded_version'] == runtime_install.adapter_version('claude', adapter)
     assert snapshot(root) == before
+
+
+def test_a_registry_older_than_the_loaded_plugin_is_not_a_stale_session(tmp_path):
+    """A dev session, or a registry entry for another scope, is older than what is loaded:
+    restarting would never fix that, so it must not be refused."""
+    root, adapter = installed(tmp_path)
+    with (adapter / 'scripts/orchestrator/run_safety.py').open('a') as stream:
+        stream.write('\n# newer\n')
+    code, report, done = refresh(root, adapter, env=registry(tmp_path, 'claude', '0.0.1'))
+    assert code == 0 and report['status'] == 'refreshed', done.stdout
+
+
+def test_the_registry_entry_for_this_project_wins_over_other_scopes(tmp_path):
+    root = project(tmp_path)
+    home = tmp_path / 'claude-home'
+    (home / 'plugins').mkdir(parents=True)
+    (home / 'plugins/installed_plugins.json').write_text(json.dumps({'version': 2, 'plugins': {
+        'meta-skill@aaa': [{'scope': 'project', 'projectPath': str(tmp_path / 'elsewhere'), 'version': '50.0.0'}],
+        'meta-skill@bbb': [{'scope': 'user', 'version': '7.0.0'}],
+        'meta-skill@ccc': [{'scope': 'project', 'projectPath': str(root), 'version': '9.0.0'}]}}))
+    env = {'CLAUDE_CONFIG_DIR': str(home)}
+    monkey = dict(os.environ)
+    os.environ.update(env)
+    try:
+        assert runtime_install.registered_version('claude', None, root) == '9.0.0'
+        assert runtime_install.registered_version('claude', None, tmp_path / 'third') == '7.0.0'
+    finally:
+        os.environ.clear()
+        os.environ.update(monkey)
+
+
+def test_an_unstamped_codex_project_can_be_refreshed(tmp_path):
+    """Codex never copied record_transition.py, so its marker for the current contract differs."""
+    adapter = mutable_adapter(tmp_path, 'codex')
+    root = deadlocked(tmp_path)
+    assert install('codex', root, adapter)[0] == 0
+    (root / STAMP).unlink()
+    (root / '.allforai/bootstrap/scripts/record_transition.py').unlink()
+    code, report, done = refresh(root, adapter, 'codex')
+    assert code == 0 and report['status'] == 'refreshed', done.stdout + done.stderr
+
+
+def test_installed_files_are_readable_like_copied_ones(tmp_path):
+    root = project(tmp_path)
+    install('claude', root)
+    for dest in [STAMP, '.allforai/bootstrap/scripts/check_artifacts.py', ENTRY['claude']]:
+        assert (root / dest).stat().st_mode & 0o777 == 0o644, dest
+
+
+def test_the_codex_and_pi_bootstraps_say_their_install_replaces_the_canonical_step():
+    for host in ('codex', 'pi'):
+        path = ADAPTERS[host] / ('skills/bootstrap.md' if host == 'codex' else 'skills/bootstrap/SKILL.md')
+        text = path.read_text()
+        assert '--host claude' in text and 'Step 6.2' in text, path
 
 
 def test_refresh_names_local_edits_it_overwrote(tmp_path):

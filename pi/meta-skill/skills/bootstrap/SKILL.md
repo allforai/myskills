@@ -68,6 +68,8 @@ python3 <package-root>/scripts/orchestrator/runtime_install.py install --host pi
   --host-root <package-root> --canonical-root <canonical-root> .
 ```
 
+这条命令取代 canonical Step 6.2：不要再照 canonical 的写法用 `--host claude` 运行安装脚本，那会把 Claude 的运行入口和引擎写进 Pi 项目，并把安装记录记成 Claude。
+
 回执必须是 `"status": "installed"`；被拒绝就停下并报告原因。它同时写
 `.allforai/bootstrap/runtime-install.json`（包版本、计划合约号、每个文件的指纹），
 之后 `/skill:run` 和 `/skill:setup refresh` 靠它知道项目在用哪个版本。

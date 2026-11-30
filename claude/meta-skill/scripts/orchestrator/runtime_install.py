@@ -152,6 +152,7 @@ def promote(root, files):
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.runtime-new-', delete=False) as stream:
                 stream.write(data)
+            os.chmod(stream.name, 0o644)   # a temp file is 0600; a copied script was readable
             staged.append((Path(stream.name), target))
         for new, target in staged:
             if target.exists():
@@ -180,6 +181,7 @@ def write_stamp(root, record):
         stream.write(json.dumps(record, indent=2, sort_keys=True) + '\n')
         stream.flush()
         os.fsync(stream.fileno())
+    os.chmod(stream.name, 0o644)
     Path(stream.name).replace(target)
 
 
@@ -230,18 +232,33 @@ REFRESH_ENTRY = {'claude': '/meta-skill:setup refresh',
                  'pi': '/skill:setup refresh'}
 
 
-def registered_version(host, record=None):
+def registered_version(host, record=None, project_root=None):
     """The version the host itself says is installed, or None. No path is kept in the project
     for this on Claude and Codex: each has its own record of what is installed. Pi has none,
-    so its stamp carries the package root."""
+    so its stamp carries the package root.
+
+    Claude can hold several installs of the plugin: per marketplace, and per scope. The one
+    installed for this project wins; otherwise the user-wide one; a project-scoped install
+    for some other project says nothing about this one."""
     try:
         if host == 'claude':
             home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
             plugins = json.loads((home / 'plugins/installed_plugins.json').read_text())['plugins']
-            for name, installs in sorted(plugins.items()):
-                if name.startswith('meta-skill@') and installs:
-                    return str(installs[0]['version'])
-            return None
+            here = str(Path(project_root).resolve()) if project_root else None
+            mine, shared = [], []
+            for name, installs in plugins.items():
+                if not name.startswith('meta-skill@'):
+                    continue
+                for entry in installs or []:
+                    if not isinstance(entry, dict) or not entry.get('version'):
+                        continue
+                    where = entry.get('projectPath')
+                    if where and here and str(Path(where).resolve()) == here:
+                        mine.append(str(entry['version']))
+                    elif not where:
+                        shared.append(str(entry['version']))
+            found = mine or shared
+            return max(found, key=version_key) if found else None
         if host == 'codex':
             home = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex')
             return adapter_version('codex', home / 'skill-bundles/meta-skill')
@@ -257,9 +274,12 @@ def status(args):
     record = read_stamp(root)
     host = (record or {}).get('host') or args.host
     if args.host_root and args.host:      # asked by the adapter itself (the Claude session hook)
-        host, installed = args.host, adapter_version(args.host, args.host_root)
+        # Another host's project is not this adapter's to advise: its refresh would write this
+        # host's files over it.
+        foreign = record is not None and record.get('host') != args.host
+        host, installed = args.host, None if foreign else adapter_version(args.host, args.host_root)
     else:
-        installed = registered_version(host, record) if host in HOSTS else None
+        installed = registered_version(host, record, root) if host in HOSTS else None
     report = {'status': 'unstamped', 'plugin_version': None, 'modified': [],
               'adapter_version': installed, 'notice': None}
     entry = REFRESH_ENTRY.get(host, '')
@@ -278,8 +298,13 @@ def status(args):
 
 
 VALIDATOR_TIMEOUT = 300   # seconds; a readiness pass on a large project takes well under this
-# Shipped since 0.37.0. An unstamped project that has it was bootstrapped under plan contract 1.
-CONTRACT_1_MARKER = f'{BOOTSTRAP}/scripts/record_transition.py'
+# How an unstamped project shows it was bootstrapped under plan contract 1. Claude and Pi
+# record transitions through record_transition.py since 0.37.0. Codex records them in flow.py
+# and never copied that script; its floor is the repair ledger its driver has required since
+# ADR-0006.
+CONTRACT_1_MARKER = {'claude': f'{BOOTSTRAP}/scripts/record_transition.py',
+                     'pi': f'{BOOTSTRAP}/scripts/record_transition.py',
+                     'codex': f'{BOOTSTRAP}/scripts/repair_authorization.py'}
 
 
 class Outcome(Exception):
@@ -366,8 +391,10 @@ def refresh(args):
     if host == 'claude':
         # The session keeps the plugin directory it started with. After an update that is the
         # old version, and refreshing from it would answer "current" forever.
-        registered = registered_version('claude')
-        if registered and loaded and registered != loaded:
+        # Only a registry that is NEWER means that: a development session, or an install for
+        # another scope, is older than what is loaded, and no restart changes it.
+        registered = registered_version('claude', None, root)
+        if registered and loaded and version_key(registered) > version_key(loaded):
             raise Outcome('stale_session', loaded_version=loaded, installed_version=registered)
     files = payload(host, host_root, canonical_root)
     target = build_stamp(host, host_root, files)
@@ -385,7 +412,7 @@ def refresh(args):
     if record is not None:
         contract = record.get('plan_contract')
     else:
-        contract = 1 if (root / CONTRACT_1_MARKER).is_file() else None
+        contract = 1 if (root / CONTRACT_1_MARKER[host]).is_file() else None
     if contract != PLAN_CONTRACT:
         raise Outcome('needs_bootstrap', reason='plan_contract', project_contract=contract,
                       plugin_contract=PLAN_CONTRACT)

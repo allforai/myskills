@@ -14,12 +14,12 @@ status: accepted
 
 **C. A refresh is allowed by two rules, and both must hold.**
 
-1. *The plan contract matches.* `PLAN_CONTRACT` is an integer in the installer. A release increments it when a project must rerun `/bootstrap` for the new engine or scripts to work with its existing plan or state: a changed record format, script argument or required field. An unstamped project is contract 1 exactly when it has `record_transition.py`, which ships since 0.37.0.
+1. *The plan contract matches.* `PLAN_CONTRACT` is an integer in the installer. A release increments it when a project must rerun `/bootstrap` for the new engine or scripts to work with its existing plan or state: a changed record format, script argument or required field. An unstamped project is contract 1 exactly when it has its host's marker: `record_transition.py` on Claude and Pi (shipped since 0.37.0), `repair_authorization.py` on Codex, which records transitions in `flow.py` and never copied the other.
 2. *The new validators accept the existing plan.* The new `validate_bootstrap.py` must pass outright. The new readiness check is compared with the project's own copy, counted per blocker code and node, because a project being refreshed is often legitimately blocked: only a blocker the current copy does not report is new. A new validator that crashes, times out or prints no verdict is a refusal.
 
 The second rule alone is not enough. Both independent reviews of the plan showed that validators cannot see an engine and a plan that no longer fit: old copies are a consistent set, and the upgrade notes in `CLAUDE.md` show that compatibility had relied on plan and engine moving together. The contract number is where a release says that they must.
 
-**D. A refused refresh changes nothing.** It also refuses while a wave is open, and on Claude when the session loaded an older plugin than the one installed (`stale_session`). The copy replaces every file or none: a failure puts back what it replaced.
+**D. A refused refresh changes nothing.** It also refuses while a wave is open, and on Claude when the session loaded an older plugin than the one installed (`stale_session`); a registry older than what is loaded, as in a development session, is not that. `status` asked by one host's adapter says nothing about a project stamped by another host. The copy replaces every file or none: a failure puts back what it replaced.
 
 ## What refresh does not cover
 
