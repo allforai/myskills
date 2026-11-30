@@ -84,6 +84,9 @@ def validate_dashboard_virtual_gates(errors: list[str]) -> None:
 
 def validate_approval_scripts_copied(errors: list[str]) -> None:
     text = _bootstrap_text()
+    # Bootstrap copies through the installer's one list (ADR-0022), not a list of its own.
+    import runtime_install
+    installed = set(runtime_install.ORCHESTRATOR)
     for script in (
         "render_approval_dashboard.py",
         "serve_approval.py",
@@ -95,8 +98,10 @@ def validate_approval_scripts_copied(errors: list[str]) -> None:
         "summarize_run_log.py",
         "validate_unattended_readiness.py",
     ):
-        if f"scripts/orchestrator/{script}" not in text:
+        if script not in installed:
             errors.append(f"bootstrap.md: does not copy approval script {script}")
+    if "runtime_install.py install" not in text:
+        errors.append("bootstrap.md: does not install the project-local runtime with runtime_install.py")
 
 
 def validate_unattended_run_contract(errors: list[str]) -> None:

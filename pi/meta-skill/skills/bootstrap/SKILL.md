@@ -60,31 +60,19 @@ canonical 的后续用户步骤不变：`workflow.json.user_steps` 仍是
 
 ### 3. Plugin-root runtime copies
 
-项目本地 helper 仍复制到目标项目，运行时只引用项目内路径。从 `<package-root>/scripts/`
-（指向 Claude 树的符号链接）和 `<canonical-root>/knowledge/` 复制，至少包括 canonical Step 6.2 的集合：
+项目本地运行时（orchestrator 脚本、协议、运行入口）用安装脚本复制到目标项目，运行时只引用项目内路径。
+文件清单在脚本里，不要手工复制：
 
-- `scripts/orchestrator/check_artifacts.py`
-- `scripts/orchestrator/product_intent.py`
-- `scripts/orchestrator/evidence_freshness.py`
-- `scripts/orchestrator/repair_authorization.py`
-- `scripts/orchestrator/record_transition.py`
-- `scripts/orchestrator/run_safety.py`
-- `scripts/check_decision_inputs.py`
-- `scripts/orchestrator/validate_bootstrap.py`
-- `scripts/orchestrator/expand_game_2d_production.py`
-- `scripts/orchestrator/reconcile_bootstrap_workflow.py`
-- `scripts/orchestrator/validate_unattended_readiness.py`
-- `scripts/orchestrator/render_approval_dashboard.py`
-- `scripts/orchestrator/serve_approval.py`
-- `scripts/orchestrator/apply_approval_action.py`
-- `scripts/orchestrator/record_meta_skill_feedback.py`
-- `scripts/orchestrator/record_run_event.py`
-- `scripts/orchestrator/summarize_run_log.py`
-- `knowledge/input-freshness.md`
-- `knowledge/diagnosis.md`
-- `knowledge/learning-protocol.md`
-- `knowledge/feedback-protocol.md`
-- 若发出 product inference：项目本地 `check_product_summary.py`
+```bash
+python3 <package-root>/scripts/orchestrator/runtime_install.py install --host pi \
+  --host-root <package-root> --canonical-root <canonical-root> .
+```
+
+回执必须是 `"status": "installed"`；被拒绝就停下并报告原因。它同时写
+`.allforai/bootstrap/runtime-install.json`（包版本、计划合约号、每个文件的指纹），
+之后 `/skill:run` 和 `/skill:setup refresh` 靠它知道项目在用哪个版本。
+
+若发出 product inference：另外复制项目本地 `check_product_summary.py`（不在安装清单里）。
 
 重建时保留已有的 `repair-authorizations.json` 和 `safety-quarantine.json`。
 不要把 Pi 专用文件写进共享 `.allforai/bootstrap/` 树。若将来有 Pi 专用 helper，写到 `.allforai/pi/`。

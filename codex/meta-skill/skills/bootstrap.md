@@ -219,27 +219,26 @@ The generated workflow must still copy project-local helper assets into the targ
 Those copied assets must reference only project-local paths at run time.
 When product inference is emitted, include a project-local `check_product_summary.py` validator in `.allforai/bootstrap/scripts/`.
 
-Copy the current orchestrator helper set from `./scripts/orchestrator/` (the shared Claude tree via this adapter's symlink), at least:
+Install the project-local runtime — the orchestrator helpers, the protocols, `.allforai/codex/flow.py`
+and the run entry — with the installer. It owns the list of files, so nothing is copied by hand:
 
-- `check_artifacts.py`
-- `product_intent.py`
-- `evidence_freshness.py`
-- `repair_authorization.py`
-- `run_safety.py`
-- `validate_bootstrap.py`
-- `expand_game_2d_production.py`
-- `reconcile_bootstrap_workflow.py`
-- `validate_unattended_readiness.py`
-- `record_run_event.py`
-- `summarize_run_log.py`
-- `record_meta_skill_feedback.py`
-- `check_product_summary.py` when product inference is emitted
+```bash
+python3 <codex-root>/scripts/orchestrator/runtime_install.py install --host codex \
+  --host-root <codex-root> --canonical-root <canonical-root> .
+```
+
+`<codex-root>` is this adapter's root (the folder holding `AGENTS.md`, `scripts/` and `knowledge/`).
+Its receipt must say `"status": "installed"`; on a refusal, stop and report the reason. It also
+writes `.allforai/bootstrap/runtime-install.json` (the adapter version, the plan contract and a
+hash per file), which is how the run and `setup refresh` later know what the project is running.
+
+`check_product_summary.py` is not in the installer's list: copy it only when product inference is emitted.
 
 Preserve existing `repair-authorizations.json` and `safety-quarantine.json`
 during re-bootstrap. Regenerating a plan does not authorize clearing a safety
 halt, resetting repair consumption, or replaying an uncertain dispatch.
 
-Copy `knowledge/input-freshness.md` from the canonical root into
+The installer puts the canonical `knowledge/input-freshness.md` in
 `.allforai/bootstrap/protocols/`. Follow it on every bootstrap/resume, including
 unchanged product intent: declare each scoped node's `source_inputs` (project-relative
 product source files, directories or globs the node reads to produce its own work, never the
@@ -272,8 +271,8 @@ decides (`accept` / `reject` / `defer` through `product_intent.py`'s `external-c
 operation, with their words) — never a new requirement, never an interview wider than the
 deliveries the change reaches.
 
-Also copy `<canonical-root>/scripts/check_decision_inputs.py` into the same
-project-local scripts directory. It imports the same scope owner there.
+The installer also puts `check_decision_inputs.py` in the same project-local scripts
+directory. It imports the same scope owner there.
 Run all three shared gates (bootstrap, decision inputs, unattended readiness)
 against the generated project before presenting it as executable.
 
@@ -303,7 +302,7 @@ Goal-completion rule:
 
 Generation rule:
 
-- materialize `../knowledge/flow-template.py` into `.allforai/codex/flow.py`
+- `.allforai/codex/flow.py` is `../knowledge/flow-template.py`, installed byte for byte by `runtime_install.py` (above); never re-type or edit it
 - the generated file must use the bounded execution policy in `../knowledge/flow-template.py`: nodes inherit the host session's permissions by default, configurable finite timeouts; see `../execution-playbook.md`
 - it should work with zero arguments by default
 - it may accept legacy positional arguments `<goal> <max_iterations>` for compatibility, but must not require them

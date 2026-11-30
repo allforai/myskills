@@ -38,7 +38,7 @@ installation on promotion failure, and removes obsolete files after successful r
    - `.allforai/bootstrap/node-specs/*.md`
    - `.allforai/bootstrap/scripts/*`
    - `.allforai/bootstrap/protocols/*`
-   - `.allforai/codex/flow.py` by materializing `./knowledge/flow-template.py`
+   - `.allforai/codex/flow.py`, installed from `./knowledge/flow-template.py` by `runtime_install.py`
    - `.codex/commands/run.md`
 10. Ensure `bootstrap-profile.json` records the captured task goal and any key constraints that shaped the workflow.
     For mobile high-fidelity replication, ensure the generated workflow preserves explicit UI evidence, UI implementation, and UI verification responsibilities even if the node names are free-form.

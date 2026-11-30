@@ -80,16 +80,29 @@ def template_body(host):
     return re.search(r'~~~markdown\n(.*)\n~~~', source, re.S).group(1)
 
 
+def installer():
+    sys.path.insert(0, str(SCRIPTS))
+    import runtime_install
+    return runtime_install
+
+
+def installer():
+    sys.path.insert(0, str(SCRIPTS))
+    import runtime_install
+    return runtime_install
+
+
 @pytest.mark.parametrize('host', sorted(TEMPLATES))
 def test_every_project_local_file_the_entry_runs_is_copied_by_its_bootstrap(host):
-    # The entry names project-local helpers; bootstrap is what puts them there. A helper the
-    # entry runs and the bootstrap never copies fails only at run time, in the user's project.
-    copied = BOOTSTRAPS[host].read_text(encoding='utf-8')
-    if host != 'claude':  # Codex and Pi copy "at least the canonical Step 6.2 set" as well
-        copied += BOOTSTRAPS['claude'].read_text(encoding='utf-8')
+    # The entry names project-local helpers; bootstrap is what puts them there, through the
+    # installer's one list. A helper the entry runs and the installer never copies fails only
+    # at run time, in the user's project.
+    install = installer()
+    copied = set(install.destinations(host))
     missing = sorted({ref for ref in LOCAL_REF.findall(template_body(host))
-                      if Path(ref).name not in copied})
+                      if ref not in copied and Path(ref).name not in install.CONDITIONAL})
     assert missing == [], f'{host} entry runs files its bootstrap never copies: {missing}'
+    assert 'runtime_install.py install' in BOOTSTRAPS[host].read_text(encoding='utf-8')
 
 
 def test_the_claude_entry_uses_only_project_local_paths():
@@ -111,7 +124,7 @@ def test_an_unresolved_plugin_root_is_refused_without_the_flag(tmp_path):
 
 
 def test_the_copied_helpers_work_from_the_project(tmp_path):
-    # Run the Claude bootstrap's own Step 6.2 copy block, then load what the entry runs from the
+    # Run the Claude bootstrap's own Step 6.2 install block, then load what the entry runs from the
     # project copy: a helper that finds its dependencies only beside the plugin fails here.
     skill = BOOTSTRAPS['claude'].read_text(encoding='utf-8')
     block = re.search(r'### 6\.2 Copy Orchestrator Scripts.*?```bash\n(.*?)\n```', skill, re.S).group(1)

@@ -809,40 +809,17 @@ If `.allforai/bootstrap/` already exists (previous run):
 
 ### 6.2 Copy Orchestrator Scripts
 
-Copy scripts and protocol files to the target project so `/run` works independently:
+Install the project-local runtime — the orchestrator scripts, the protocols, the run engine and
+the run entry — with the installer. It owns the list of files, so nothing is copied by hand:
 
 ```bash
-mkdir -p .allforai/bootstrap/scripts
-mkdir -p .allforai/bootstrap/protocols
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/check_artifacts.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/product_intent.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/evidence_freshness.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/repair_authorization.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/record_transition.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/run_safety.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/knowledge/input-freshness.md .allforai/bootstrap/protocols/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/check_decision_inputs.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/validate_bootstrap.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/expand_game_2d_production.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/reconcile_bootstrap_workflow.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/validate_unattended_readiness.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/render_approval_dashboard.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/serve_approval.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/apply_approval_action.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/record_meta_skill_feedback.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/record_run_event.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/summarize_run_log.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/knowledge/diagnosis.md .allforai/bootstrap/protocols/
-cp ${CLAUDE_PLUGIN_ROOT}/knowledge/learning-protocol.md .allforai/bootstrap/protocols/
-cp ${CLAUDE_PLUGIN_ROOT}/knowledge/feedback-protocol.md .allforai/bootstrap/protocols/
-# Phase B/C of the run entry: the engine, completeness and cascade reset
-mkdir -p .allforai/bootstrap/run-engine .allforai/bootstrap/scripts/engine
-cp ${CLAUDE_PLUGIN_ROOT}/knowledge/run-engine/run-engine.workflow.js .allforai/bootstrap/run-engine/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/compute_completeness.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/check_evidence.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/compute_reset_closure.py .allforai/bootstrap/scripts/
-cp ${CLAUDE_PLUGIN_ROOT}/scripts/engine/evidence.py ${CLAUDE_PLUGIN_ROOT}/scripts/engine/identity.py .allforai/bootstrap/scripts/engine/
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/runtime_install.py install --host claude \
+  --host-root ${CLAUDE_PLUGIN_ROOT} .
 ```
+
+Its receipt must say `"status": "installed"`; on a refusal, stop and report the reason. It also
+writes `.allforai/bootstrap/runtime-install.json` (the plugin version, the plan contract and a
+hash per file), which is how `/run` and `/setup refresh` later know what the project is running.
 
 > **Why copy?** The meta-skill plugin is installed in Claude's plugin cache.
 > The target project needs its own copy so `/run` works even if the plugin
