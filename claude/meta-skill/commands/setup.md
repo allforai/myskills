@@ -1,6 +1,6 @@
 ---
 description: "检测和配置外部能力（Playwright、Codex 生图与 Grok 生视频 CLI、OpenRouter、Google AI），状态仪表板加引导配置加一键更新。仅由用户 /setup 显式调用，模型不得自行调用。"
-argument-hint: "[check|reset|update|impact]"
+argument-hint: "[check|reset|update|impact|refresh]"
 allowed-tools: ["Read", "Write", "Grep", "Bash", "AskUserQuestion"]
 ---
 
@@ -19,6 +19,7 @@ allowed-tools: ["Read", "Write", "Grep", "Bash", "AskUserQuestion"]
 - **`reset`** → 清除已有配置，重新引导
 - **`update`** → 更新所有已安装的插件和技能（见 Step 5）
 - **`impact [from_ref]`** → 根据 meta-skill 更新内容，分析当前项目哪些节点/环节需要重跑（见 Step 6）
+- **`refresh`** → 把当前项目里复制的脚本、协议、运行引擎和运行入口换成已安装插件的版本，不重新规划（见 Step 7）
 
 ## 外部能力总览
 
@@ -472,6 +473,27 @@ python3 ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/analyze_skill_update_impact.p
   - `bootstrap` 改动 → 建议重新 `/bootstrap`。
 - 该命令只给出“重跑建议”，不自动执行 `/bootstrap` 或 `/run`。
 - 如果建议不确定，宁可标为 `medium` 并说明原因，不要静默忽略。
+
+### Step 7: 刷新项目里的运行时副本（仅 `refresh` 模式）
+
+`refresh` 模式跳过 Step 1-6。它只做一件事：把当前项目 `.allforai/bootstrap/` 里复制的脚本、协议、运行引擎和 `.claude/commands/run.md` 换成已安装插件的版本，并更新安装记录 `.allforai/bootstrap/runtime-install.json`。计划（`workflow.json`、node-specs）、运行记录和各种状态文件都不动。
+
+在当前项目根目录运行：
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/scripts/orchestrator/runtime_install.py refresh --host claude \
+  --host-root ${CLAUDE_PLUGIN_ROOT} .
+```
+
+它打印一个 JSON。按 `status` 如实告诉用户，不要自己补做它拒绝做的事：
+
+- `refreshed` → 说明从哪个版本到哪个版本（`from_version` 为空表示项目原来没有安装记录）、换了哪些文件（`changed`）、覆盖了哪些用户手改过的副本（`overwritten_local_edits`）。
+- `current` → 项目副本已经是这个版本。
+- `needs_bootstrap` → 这个版本改了规划规则，现有计划不能直接配新脚本。说明原因（`reason`），逐条列出 `errors` 或 `new_blockers`（连同各自的 `action`），告诉用户需要运行交互式 `/bootstrap`。不要替用户启动它。
+- `stale_session` → 这个会话加载的是旧版插件（`loaded_version`），已安装的是 `installed_version`。提示：「请退出当前会话并重新启动 Claude Code，再运行 `/meta-skill:setup refresh`。」
+- `refused` → 说明 `reason` 和 `detail`（没有 bootstrap 过；有运行正在进行或被中断；新版检查脚本没给出结论）。
+
+铁律：命令拒绝时一个文件都不能换；不手工复制或编辑项目里的任何副本。刷新不更新 node-spec 和能力知识，那部分用 `impact` 模式看哪些节点要重跑。
 
 ## 铁律（强制执行）
 

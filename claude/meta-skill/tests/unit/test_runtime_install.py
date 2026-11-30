@@ -320,3 +320,239 @@ def test_the_bootstrap_entries_call_the_installer_and_keep_no_copy_list():
         assert f'runtime_install.py install --host {host}' in text, path
         assert not re.search(r'^cp \$\{CLAUDE_PLUGIN_ROOT\}/scripts/', text, re.M), path
         assert not re.search(r'^- `scripts/orchestrator/', text, re.M), path
+
+
+# --- refresh --------------------------------------------------------------------------
+
+from .test_bootstrap_scope import write  # noqa: E402
+from .test_external_change_recovery import (CONFLICTING, NODE, WORKFLOW, _wave, drift_project)  # noqa: E402
+
+READINESS = 'scripts/orchestrator/validate_unattended_readiness.py'
+PROJECT_READINESS = '.allforai/bootstrap/scripts/validate_unattended_readiness.py'
+NEW_RULE = '{"code": "new_rule", "node_id": "a", "message": "a rule this version adds"}'
+
+
+def refresh(root, adapter, host='claude', env=None):
+    return run('refresh', *roots(host, adapter), root, env={**NOWHERE, **(env or {})})
+
+
+def bump(adapter, version='99.0.0'):
+    manifest = adapter / '.claude-plugin/plugin.json'
+    manifest.write_text(json.dumps({**json.loads(manifest.read_text()), 'version': version}))
+
+
+def edit(path, old, new):
+    text = path.read_text()
+    assert old in text, f'{old!r} not in {path}'
+    path.write_text(text.replace(old, new, 1))
+
+
+def restamp(root, dest):
+    record = stamp(root)
+    record['files'][dest] = sha(root / dest)
+    (root / STAMP).write_text(json.dumps(record))
+
+
+def blockers(root, script):
+    done = subprocess.run([sys.executable, '-B', str(script), '.'], cwd=root, capture_output=True, text=True)
+    return [(b['code'], b.get('node_id')) for b in json.loads(done.stdout)['blockers']]
+
+
+def deadlocked(tmp_path):
+    """A real bootstrapped project whose QA node failed and still holds stale evidence."""
+    root = tmp_path / 'project'
+    root.mkdir()
+    drift_project(root, 'claude')
+    _wave(root, 'begin-wave', 'repair')
+    (root / 'orders.py').write_text(CONFLICTING)
+    _wave(root, 'end-wave', 'repair')
+    workflow = json.loads((root / WORKFLOW).read_text())
+    workflow['transition_log'].append({'node_id': NODE, 'status': 'failed', 'error': 'QA failed',
+                                       'artifacts_created': []})
+    write(root, WORKFLOW, workflow)
+    return root
+
+
+def installed(tmp_path):
+    """The deadlock project with the current runtime installed from a private adapter."""
+    adapter = mutable_adapter(tmp_path, 'claude')
+    root = deadlocked(tmp_path)
+    assert install('claude', root, adapter)[0] == 0
+    return root, adapter
+
+
+def with_readiness(path, reported):
+    """Make a readiness copy start from these blockers, whatever else it finds."""
+    edit(path, '    blockers: list[dict] = []\n    warnings: list[dict] = []',
+         f'    blockers: list[dict] = [{", ".join(reported)}]\n    warnings: list[dict] = []')
+
+
+def test_refresh_delivers_the_readiness_fix_to_a_project_with_the_old_rule(tmp_path):
+    root, adapter = installed(tmp_path)
+    edit(root / PROJECT_READINESS, '("superseded", "failed")', '("superseded",)')   # the pre-0.38.0 rule
+    restamp(root, PROJECT_READINESS)
+    assert ('stale_evidence', NODE) in blockers(root, root / PROJECT_READINESS), 'the deadlock, reproduced'
+    outside = {p: h for p, h in snapshot(root).items() if p not in runtime_install.destinations('claude') and p != STAMP}
+    bump(adapter)
+
+    code, report, done = refresh(root, adapter)
+    assert code == 0, done.stdout + done.stderr
+    assert report['status'] == 'refreshed' and report['to_version'] == '99.0.0'
+    assert report['changed'] == [PROJECT_READINESS] and report['overwritten_local_edits'] == []
+    assert ('stale_evidence', NODE) not in blockers(root, root / PROJECT_READINESS)
+    assert stamp(root)['plugin_version'] == '99.0.0'
+    after = snapshot(root)
+    assert {p: after.get(p) for p in outside} == outside, 'plan, records and state are untouched'
+    assert run('status', root, env={**NOWHERE, **registry(tmp_path, 'claude', '99.0.0')})[1]['notice'] is None
+
+
+def refused_untouched(tmp_path, prepare, expect_status, expect_reason):
+    root, adapter = installed(tmp_path)
+    prepare(root, adapter)
+    before = snapshot(root)
+    code, report, done = refresh(root, adapter)
+    assert code == 1 and report['status'] == expect_status, done.stdout + done.stderr
+    assert report.get('reason') == expect_reason, report
+    assert snapshot(root) == before, 'a refused refresh changes nothing, bytecode included'
+    return report
+
+
+def test_refresh_refuses_when_the_plan_contract_differs(tmp_path):
+    def older_contract(root, adapter):
+        record = stamp(root)
+        (root / STAMP).write_text(json.dumps({**record, 'plan_contract': 0}))
+        bump(adapter)
+    report = refused_untouched(tmp_path, older_contract, 'needs_bootstrap', 'plan_contract')
+    assert report['project_contract'] == 0 and report['plugin_contract'] == 1
+
+
+def test_an_unstamped_project_needs_the_0_37_marker(tmp_path):
+    root, adapter = installed(tmp_path)
+    (root / STAMP).unlink()
+    code, report, done = refresh(root, adapter)
+    assert code == 0 and report['status'] == 'refreshed' and report['from_version'] is None, done.stdout
+    assert stamp(root)['plan_contract'] == 1
+
+    (root / STAMP).unlink()
+    (root / '.allforai/bootstrap/scripts/record_transition.py').unlink()
+    code, report, _ = refresh(root, adapter)
+    assert code == 1 and report['status'] == 'needs_bootstrap' and report['reason'] == 'plan_contract'
+    assert not (root / STAMP).exists()
+
+
+def test_refresh_refuses_when_the_new_bootstrap_validator_rejects_the_plan(tmp_path):
+    def stricter(root, adapter):
+        edit(adapter / 'scripts/orchestrator/validate_bootstrap.py',
+             '    result = {"errors": errors, "passed": len(errors) == 0}',
+             '    errors.append("new_rule: this version requires a field the plan lacks")\n'
+             '    result = {"errors": errors, "passed": len(errors) == 0}')
+    report = refused_untouched(tmp_path, stricter, 'needs_bootstrap', 'validate_bootstrap')
+    assert any(error.startswith('new_rule') for error in report['errors'])
+
+
+def test_refresh_refuses_a_blocker_the_current_copy_does_not_report(tmp_path):
+    report = refused_untouched(tmp_path, lambda root, adapter: with_readiness(adapter / READINESS, [NEW_RULE]),
+                               'needs_bootstrap', 'readiness')
+    assert report['new_blockers'][0]['code'] == 'new_rule' and report['new_blockers'][0]['node_id'] == 'a'
+    assert report['new_blockers'][0]['action'], 'each new blocker says what to do'
+
+
+def test_refresh_counts_blockers_under_the_same_key(tmp_path):
+    def one_then_two(root, adapter):
+        with_readiness(root / PROJECT_READINESS, [NEW_RULE])
+        restamp(root, PROJECT_READINESS)
+        with_readiness(adapter / READINESS, [NEW_RULE, NEW_RULE])
+    report = refused_untouched(tmp_path, one_then_two, 'needs_bootstrap', 'readiness')
+    assert len(report['new_blockers']) == 1
+
+
+def test_refresh_ignores_blockers_the_current_copy_already_reports(tmp_path):
+    root, adapter = installed(tmp_path)
+    with_readiness(root / PROJECT_READINESS, [NEW_RULE])
+    restamp(root, PROJECT_READINESS)
+    with_readiness(adapter / READINESS, [NEW_RULE])
+    bump(adapter)
+    code, report, done = refresh(root, adapter)
+    assert code == 0 and report['status'] == 'refreshed', done.stdout + done.stderr
+
+
+def test_a_crashing_new_validator_is_a_refusal_not_a_pass(tmp_path):
+    def crash(root, adapter):
+        edit(adapter / READINESS, 'from __future__ import annotations',
+             'from __future__ import annotations\nraise RuntimeError("boom")')
+    report = refused_untouched(tmp_path, crash, 'refused', 'validator_failed')
+    assert 'validate_unattended_readiness' in report['detail']
+
+
+def test_refresh_leaves_no_bytecode_behind(tmp_path):
+    root, adapter = installed(tmp_path)
+    with (adapter / 'scripts/orchestrator/run_safety.py').open('a') as stream:
+        stream.write('\n# newer\n')
+    compiled = lambda: sorted(str(p.relative_to(root)) for p in root.rglob('*.pyc'))  # noqa: E731
+    before = compiled()   # the fixture's own helper runs left some; the refresh must add none
+    assert refresh(root, adapter)[1]['status'] == 'refreshed'
+    assert compiled() == before
+
+
+def test_refresh_is_refused_while_a_wave_is_open(tmp_path):
+    report = refused_untouched(tmp_path, lambda root, adapter: _wave(root, 'begin-wave', NODE),
+                               'refused', 'run_in_progress')
+    assert NODE in report['detail']
+
+
+def test_refresh_from_a_stale_claude_session_is_refused(tmp_path):
+    root, adapter = installed(tmp_path)
+    before = snapshot(root)
+    code, report, _ = refresh(root, adapter, env=registry(tmp_path, 'claude', '99.0.0'))
+    assert code == 1 and report['status'] == 'stale_session'
+    assert report['installed_version'] == '99.0.0'
+    assert report['loaded_version'] == runtime_install.adapter_version('claude', adapter)
+    assert snapshot(root) == before
+
+
+def test_refresh_names_local_edits_it_overwrote(tmp_path):
+    root, adapter = installed(tmp_path)
+    edited = '.allforai/bootstrap/scripts/run_safety.py'
+    with (root / edited).open('a') as stream:
+        stream.write('\n# mine\n')
+    code, report, _ = refresh(root, adapter)
+    assert code == 0 and report['overwritten_local_edits'] == [edited] and report['changed'] == [edited]
+    assert sha(root / edited) == sha(adapter / 'scripts/orchestrator/run_safety.py')
+
+
+def test_refresh_with_nothing_to_do_is_current(tmp_path):
+    root, adapter = installed(tmp_path)
+    before = snapshot(root)
+    code, report, _ = refresh(root, adapter)
+    assert code == 0 and report == {'status': 'current', 'plugin_version': stamp(root)['plugin_version']}
+    assert snapshot(root) == before
+
+
+def test_refresh_without_a_bootstrap_is_refused(tmp_path):
+    root = tmp_path / 'empty'
+    root.mkdir()
+    code, report, _ = refresh(root, CLAUDE)
+    assert code == 1 and report['status'] == 'refused' and report['reason'] == 'not_bootstrapped'
+    assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize('host', ['codex', 'pi'])
+def test_refresh_works_from_each_real_host_layout(tmp_path, host):
+    adapter = mutable_adapter(tmp_path, host)
+    root = deadlocked(tmp_path)
+    assert install(host, root, adapter)[0] == 0
+    template = adapter / 'knowledge/orchestrator-template.md'
+    template.write_text(template.read_text().replace('## Preflight Gate', '## Preflight Gate\n\n(newer)', 1))
+    code, report, done = refresh(root, adapter, host)
+    assert code == 0 and report['status'] == 'refreshed', done.stdout + done.stderr
+    assert report['changed'] == [ENTRY[host]]
+
+
+def test_the_setup_entries_offer_refresh():
+    entries = {'claude': CLAUDE / 'commands/setup.md', 'codex': ADAPTERS['codex'] / 'commands/setup.md',
+               'pi': ADAPTERS['pi'] / 'skills/setup/SKILL.md'}
+    for host, path in entries.items():
+        text = path.read_text()
+        assert f'runtime_install.py refresh --host {host}' in text, path
+        assert 'needs_bootstrap' in text, path
+    assert 'stale_session' in entries['claude'].read_text()

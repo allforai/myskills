@@ -15,6 +15,7 @@ All paths are relative to `codex/meta-skill/`.
 - `reset`: clear assumptions and re-evaluate from scratch
 - `update`: refresh install guidance
 - `impact [from_ref]`: analyze meta-skill changes and recommend which current project nodes should be rerun
+- `refresh`: replace the project's copied helpers, protocols, `flow.py` and run entry with this adapter's version, without re-planning
 
 ## Capability Model
 
@@ -96,6 +97,38 @@ Required outputs:
 ```
 
 Use the report to decide whether to rerun `/bootstrap`, a specific node, a QA node, or a downstream handoff. Do not execute the rerun automatically from setup.
+
+## Step 4: Refresh the Project's Runtime Copies
+
+If the user is in `refresh` mode, do not check or configure external services. Replace the
+copied helpers and protocols under `.allforai/bootstrap/`, `.allforai/codex/flow.py` and
+`.codex/commands/run.md` with this adapter's version, and update the install record
+`.allforai/bootstrap/runtime-install.json`. The plan (`workflow.json`, node-specs), the run
+records and every state file stay as they are.
+
+Run from the current project root. `<codex-root>` is this adapter's root (the folder holding
+`AGENTS.md`, `scripts/` and `knowledge/`); `<canonical-root>` resolves as in `skills/bootstrap.md`
+(`../../claude/meta-skill` from a source checkout, else `<codex-root>/canonical`):
+
+```bash
+python3 <codex-root>/scripts/orchestrator/runtime_install.py refresh --host codex \
+  --host-root <codex-root> --canonical-root <canonical-root> .
+```
+
+It prints one JSON object. Report its `status` as it is, and never do by hand what it refused:
+
+- `refreshed`: say the two versions (`from_version` is null when the project had no install
+  record), the files replaced (`changed`) and any hand-edited copies it overwrote
+  (`overwritten_local_edits`).
+- `current`: the project's copies already match this version.
+- `needs_bootstrap`: this version changes planning rules, so the existing plan cannot simply
+  take the new helpers. Give the `reason`, list every entry of `errors` or `new_blockers` with
+  its `action`, and tell the user the interactive bootstrap is needed. Do not start it.
+- `refused`: give the `reason` and `detail` (not bootstrapped; a run in progress or
+  interrupted; a new validator that printed no verdict).
+
+A refused command replaces no file. Never copy or edit a project copy by hand. Refresh does
+not update node-specs or capability knowledge; `impact` names the nodes to rerun for those.
 
 ## Codex Interaction Rule
 

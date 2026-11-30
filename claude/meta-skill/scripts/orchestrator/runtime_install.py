@@ -277,9 +277,130 @@ def status(args):
     return report
 
 
+VALIDATOR_TIMEOUT = 300   # seconds; a readiness pass on a large project takes well under this
+# Shipped since 0.37.0. An unstamped project that has it was bootstrapped under plan contract 1.
+CONTRACT_1_MARKER = f'{BOOTSTRAP}/scripts/record_transition.py'
+
+
+class Outcome(Exception):
+    """A refresh that ends without copying: carries the JSON to print."""
+
+    def __init__(self, status, **fields):
+        super().__init__(status)
+        self.report = {'status': status, **fields}
+
+
+def run_validator(script, argument, project_root):
+    """The JSON a validator prints when run against the project, or None when it prints none.
+    Bytecode is disabled so that judging a project never writes into it."""
+    import subprocess
+    try:
+        done = subprocess.run([sys.executable, '-B', str(script), argument], cwd=project_root,
+                              capture_output=True, text=True, timeout=VALIDATOR_TIMEOUT,
+                              env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+        report = json.loads(done.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return report if isinstance(report, dict) else None
+
+
+def blocker_counts(report):
+    from collections import Counter
+    found = (report or {}).get('blockers')
+    return Counter((b.get('code'), b.get('node_id') or '') for b in found if isinstance(b, dict)) \
+        if isinstance(found, list) else Counter()
+
+
+def judge_plan(root, host_root):
+    """Refuse unless the new version's validators accept the plan the project already has.
+
+    The plan contract says whether records and arguments still fit; this says whether the
+    new rules still accept the plan. The bootstrap validator must pass outright. Readiness is
+    compared with the project's own copy, because a project may be legitimately blocked
+    (that is often why it is being refreshed): only a blocker the current copy does not
+    report, counted per code and node, is new. A new validator that cannot answer is never a
+    pass."""
+    orchestrator = Path(host_root) / 'scripts/orchestrator'
+    bootstrap = run_validator(orchestrator / 'validate_bootstrap.py', f'{BOOTSTRAP}/', root)
+    if bootstrap is None or not isinstance(bootstrap.get('errors'), list):
+        raise Outcome('refused', reason='validator_failed',
+                      detail='the new validate_bootstrap.py printed no verdict for this project')
+    if bootstrap.get('passed') is not True:
+        raise Outcome('needs_bootstrap', reason='validate_bootstrap', errors=bootstrap['errors'])
+    new = run_validator(orchestrator / 'validate_unattended_readiness.py', '.', root)
+    if new is None or not isinstance(new.get('blockers'), list):
+        raise Outcome('refused', reason='validator_failed',
+                      detail='the new validate_unattended_readiness.py printed no verdict for this project')
+    current = blocker_counts(run_validator(Path(root) / BOOTSTRAP / 'scripts/validate_unattended_readiness.py',
+                                           '.', root))
+    extra, seen = [], blocker_counts(None)
+    for blocker in new['blockers']:
+        if not isinstance(blocker, dict):
+            continue
+        key = (blocker.get('code'), blocker.get('node_id') or '')
+        seen[key] += 1
+        if seen[key] > current[key]:
+            extra.append({field: blocker.get(field) for field in ('code', 'node_id', 'message', 'action')})
+    if extra:
+        raise Outcome('needs_bootstrap', reason='readiness', new_blockers=extra)
+
+
+def refresh(args):
+    root = Path(args.project_root)
+    host = args.host
+    if not (root / BOOTSTRAP / 'workflow.json').is_file():
+        raise Outcome('refused', reason='not_bootstrapped')
+    try:
+        wave = json.loads((root / BOOTSTRAP / 'in-flight-wave.json').read_text())
+    except FileNotFoundError:
+        wave = {}
+    except (OSError, ValueError):
+        wave = None
+    if wave is None or not isinstance(wave, dict) or wave:
+        raise Outcome('refused', reason='run_in_progress',
+                      detail='a run is in progress or was interrupted (open wave: '
+                             f'{sorted(wave) if isinstance(wave, dict) else "unreadable marker"}); '
+                             'let it finish, or start the run once so it recovers the wave, then refresh')
+    host_root, canonical_root = resolve_roots(args)
+    loaded = adapter_version(host, host_root)
+    if host == 'claude':
+        # The session keeps the plugin directory it started with. After an update that is the
+        # old version, and refreshing from it would answer "current" forever.
+        registered = registered_version('claude')
+        if registered and loaded and registered != loaded:
+            raise Outcome('stale_session', loaded_version=loaded, installed_version=registered)
+    files = payload(host, host_root, canonical_root)
+    target = build_stamp(host, host_root, files)
+    record = read_stamp(root)
+    changed = []
+    for dest, data in sorted(files.items()):
+        try:
+            same = (root / dest).read_bytes() == data
+        except OSError:
+            same = False
+        if not same:
+            changed.append(dest)
+    if not changed and record == target:
+        return {'status': 'current', 'plugin_version': target['plugin_version']}
+    if record is not None:
+        contract = record.get('plan_contract')
+    else:
+        contract = 1 if (root / CONTRACT_1_MARKER).is_file() else None
+    if contract != PLAN_CONTRACT:
+        raise Outcome('needs_bootstrap', reason='plan_contract', project_contract=contract,
+                      plugin_contract=PLAN_CONTRACT)
+    judge_plan(root, host_root)
+    edited = set(locally_modified(root, record)) if record else set()
+    promote(root, files)
+    write_stamp(root, target)
+    return {'status': 'refreshed', 'from_version': (record or {}).get('plugin_version'),
+            'to_version': target['plugin_version'], 'changed': changed,
+            'overwritten_local_edits': [dest for dest in changed if dest in edited]}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('command', choices=('install', 'status'))
+    parser.add_argument('command', choices=('install', 'status', 'refresh'))
     parser.add_argument('project_root', type=Path)
     parser.add_argument('--host', choices=HOSTS)
     parser.add_argument('--host-root')
@@ -295,8 +416,11 @@ def main(argv=None):
     try:
         if not args.host:
             raise Refused('--host is required')
-        print(json.dumps(install(args)))
+        print(json.dumps(refresh(args) if args.command == 'refresh' else install(args)))
         return 0
+    except Outcome as outcome:
+        print(json.dumps(outcome.report))
+        return 1
     except Refused as refusal:
         print(json.dumps({'status': 'refused', 'reason': str(refusal)}))
         return 1
